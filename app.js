@@ -249,7 +249,7 @@ const idb = (() => {
 const SLOTS = new Map();     // key -> { img, url, blob, date, s, ox, oy, saved }
 let PHOTO_KEYS = new Set();  // every frame that has a photo (IndexedDB + this session)
 const slotKey = (no, k) => `${no}/${k}`;
-const record = (sl) => ({ blob: sl.blob, date: +sl.date, s: sl.s, ox: sl.ox, oy: sl.oy });
+const record = (sl) => ({ buf: sl.buf, type: sl.blob.type || "image/jpeg", date: +sl.date, s: sl.s, ox: sl.ox, oy: sl.oy });
 
 function useSlot(key) { // make `key` the working photo (CMP.photo / s / ox / oy / date)
   saveView(false);
@@ -275,11 +275,12 @@ async function loadSlot(key) {
   if (SLOTS.has(key)) return SLOTS.get(key);
   if (!PHOTO_KEYS.has(key)) return null;
   const rec = await idb.get(key);
-  if (!rec || !rec.blob || SLOTS.has(key)) return SLOTS.get(key) || null;
-  const url = URL.createObjectURL(rec.blob);
+  if (!rec || !(rec.buf || rec.blob) || SLOTS.has(key)) return SLOTS.get(key) || null;
+  const blob = rec.blob || new Blob([rec.buf], { type: rec.type || "image/jpeg" });
+  const url = URL.createObjectURL(blob);
   try {
     const img = await loadImg(url);
-    const sl = { img, url, blob: rec.blob, date: new Date(rec.date || Date.now()), s: rec.s || 1, ox: rec.ox || 0, oy: rec.oy || 0, saved: true };
+    const sl = { img, url, blob, buf: rec.buf || await blob.arrayBuffer(), date: new Date(rec.date || Date.now()), s: rec.s || 1, ox: rec.ox || 0, oy: rec.oy || 0, saved: true };
     SLOTS.set(key, sl); evict(); return sl;
   } catch (e) { URL.revokeObjectURL(url); return null; }
 }
@@ -302,10 +303,12 @@ async function setPhoto(blob, date) {
   }
   const key = CMP.key, old = SLOTS.get(key);
   if (old) URL.revokeObjectURL(old.url);
-  const sl = { img, url, blob, date: date || new Date(), s: 1, ox: 0, oy: 0, saved: false };
+  let buf = null;
+  try { buf = await blob.arrayBuffer(); } catch (e) { /* very old browser: memory only */ }
+  const sl = { img, url, blob, buf, date: date || new Date(), s: 1, ox: 0, oy: 0, saved: false };
   SLOTS.set(key, sl); PHOTO_KEYS.add(key); CMP.lastKey = key;
   CMP.photo = null; useSlot(key);
-  sl.saved = await idb.put(key, record(sl));
+  sl.saved = !!buf && await idb.put(key, record(sl));
   evict();
   return true;
 }
