@@ -10,6 +10,9 @@ const ICON = {
   zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>',
   nav: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>',
 };
 
@@ -93,7 +96,9 @@ function renderHome() {
         <p>联网打开时会自动下载全部截图（约 20MB，上方显示进度），显示「已可离线使用」后断网也能看。出发前在酒店 Wi-Fi 下打开一次即可；攻略有更新时，联网打开会自动更新。</p>
       </details>
       <details><summary>使用说明</summary>
-        <p>点地点里的<b>截图</b>会直接在 Google 地图中打开该点（导航需要联网）；截图右上角按钮可全屏放大，双指缩放、左右滑动切换。</p>
+        <p>地点页最上方的「在 Google 地图中打开」用于导航（需要联网）。</p>
+        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐后生成上下 / 左右对比图，分享或存到相册。这些都能离线用。对比页下方还有 anitabi 调色对比、magiconch 拼图两个在线工具的入口。</p>
+        <p>截图右上角按钮可全屏放大，双指缩放、左右滑动切换。</p>
         <p>右侧圆圈 / 地点页的「打卡」按钮可以记录去过的地方，只保存在本机。</p>
         <p>地点按步行路线编号，与 Google My Map 和 PDF 攻略一致。</p>
       </details>
@@ -160,12 +165,12 @@ function renderSpot(no) {
       </div>
       ${s.notes.length ? `<div class="notes">${s.notes.map((n) => `<p>⚠ ${esc(n)}</p>`).join("")}</div>` : ""}
     </div>
-    <div class="hint">${ICON.pin.replace("<svg", '<svg width="14" height="14"')} 点截图 → Google 地图定位此点；右上角按钮放大</div>
+    <div class="hint">${ICON.camera.replace("<svg", '<svg width="14" height="14"')} 点截图 → 拍照对比、生成对比图；右上角按钮放大</div>
     <div class="shots">${s.shots.map((sh, k) => {
       const [ep, ...rest] = sh.cap.split(" · ");
       return `<figure class="shot">
-        <a class="im" href="${s.gmap}" target="_blank" rel="noopener"><img src="${sh.src}" alt="${esc(sh.cap)}" loading="${k < 2 ? "eager" : "lazy"}" decoding="async">
-          <span class="pin">${ICON.pin}地图</span>
+        <a class="im" href="#/c/${s.no}/${k + 1}"><img src="${sh.src}" alt="${esc(sh.cap)}" loading="${k < 2 ? "eager" : "lazy"}" decoding="async">
+          <span class="pin">${ICON.camera}对比</span>
           <button class="zoom" data-z="${k}" aria-label="放大">${ICON.zoom}</button></a>
         <figcaption><span class="k">${k + 1}/${s.shots.length}</span>${esc(ep)}${rest.length ? " · " + esc(rest.join(" · ")) : ""}</figcaption>
       </figure>`;
@@ -186,19 +191,305 @@ function renderSpot(no) {
   });
 }
 
+
+/* ---------------- compare: anime frame vs. a real photo, fully offline ---------------- */
+const TITLE = document.title.replace(/\s*巡礼手册\s*$/, "");
+const CMP = { no: null, k: 0, photo: null, date: null, s: 1, ox: 0, oy: 0, alpha: 0.35, layout: store.get("cmpLayout", "v") };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+const fmtDate = (d) => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+
+// draw img to cover (x,y,w,h); s >= 1 zooms, ox/oy shift by a fraction of the box
+function drawCover(ctx, img, x, y, w, h, s = 1, ox = 0, oy = 0) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const k = Math.max(w / iw, h / ih) * s, dw = iw * k, dh = ih * k;
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.drawImage(img, x + (w - dw) / 2 + ox * w, y + (h - dh) / 2 + oy * h, dw, dh);
+  ctx.restore();
+}
+function clampView() {
+  const p = CMP.photo; if (!p) return;
+  const iw = p.img.naturalWidth, ih = p.img.naturalHeight, bh = 9 / 16;
+  const k = Math.max(1 / iw, bh / ih) * CMP.s;
+  const ex = (iw * k - 1) / 2, ey = (ih * k / bh - 1) / 2;
+  CMP.ox = clamp(CMP.ox, -ex, ex); CMP.oy = clamp(CMP.oy, -ey, ey);
+}
+async function setPhoto(blob, date) {
+  const url = URL.createObjectURL(blob);
+  let img;
+  try { img = await loadImg(url); } catch (e) {
+    URL.revokeObjectURL(url);
+    toast("读不了这张图片（HEIC 等格式请先转成 JPG，或直接用「拍照」）", 3500); return false;
+  }
+  if (CMP.photo) URL.revokeObjectURL(CMP.photo.url);
+  CMP.photo = { img, url }; CMP.date = date || new Date(); CMP.s = 1; CMP.ox = 0; CMP.oy = 0;
+  return true;
+}
+
+// a full-screen layer that the phone's back button / gesture closes
+let modalOpen = null;
+function modal(el, onClose) {
+  document.body.appendChild(el); document.body.style.overflow = "hidden";
+  let pushed = false, closed = false;
+  try { history.pushState({ modal: 1 }, "", location.hash || "#/"); pushed = true; } catch (e) { /* ignore */ }
+  const done = () => {
+    if (closed) return; closed = true;
+    window.removeEventListener("popstate", pop);
+    el.remove(); document.body.style.overflow = ""; modalOpen = null;
+    if (onClose) onClose();
+  };
+  const pop = () => { pushed = false; done(); };
+  window.addEventListener("popstate", pop);
+  modalOpen = { close() { if (pushed) { pushed = false; history.back(); } else done(); }, drop: done };
+  return modalOpen;
+}
+
+function onlineLinks(s, sh) {
+  const q = (o) => Object.entries(o).filter(([, v]) => v != null && v !== "").map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+  const p = sh.pid && D.pts && D.pts[sh.pid];
+  const g = p && p[2] != null ? `${p[2]},${p[3]}` : `${s.lat},${s.lng}`;
+  const own = new URL(sh.src, location.href).href;
+  return {
+    // compose.anitabi.cn only loads images hosted by anitabi -> the community screenshot of this point
+    compose: p ? `https://compose.anitabi.cn/?${q({ url: "https://image-anitabi.magiconch.com/" + p[1], bid: D.bid, name: p[0], pid: sh.pid, g })}` : null,
+    // image-merge loads any CORS image -> our own frame
+    merge: `https://lab.magiconch.com/image-merge/?${q({ url: own, bid: D.bid, name: s.name, pid: sh.pid, g })}`,
+  };
+}
+
+function renderCompare(no, k) {
+  const s = D.spots[no];
+  if (!s || !s.shots.length) return go("#/");
+  k = clamp(parseInt(k, 10) || 1, 1, s.shots.length);
+  const sh = s.shots[k - 1], r = region(s.region);
+  if (CMP.no !== no) { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; }
+  CMP.no = no; CMP.k = k;
+  const L = onlineLinks(s, sh);
+  app.innerHTML = `<div class="page">
+    <div class="topbar"><a class="icon-btn" href="#/s/${s.no}" aria-label="返回">${ICON.back}</a>
+      <div class="t">对比 · ${s.no} ${esc(s.name)}</div><a class="icon-btn" href="#/" aria-label="首页">${ICON.home}</a></div>
+    ${s.shots.length > 1 ? `<div class="strip">${s.shots.map((x, i) =>
+      `<a href="#/c/${s.no}/${i + 1}" class="${i + 1 === k ? "on" : ""}" data-rep><img src="${x.src}" alt="" decoding="async"><span>${i + 1}</span></a>`).join("")}</div>` : ""}
+    <div class="cmp">
+      <div class="cbox"><img src="${sh.src}" alt="${esc(sh.cap)}"><span class="tag">动画 · ${esc(sh.cap)}</span></div>
+      <div class="cbox photo" id="pbox"><canvas id="pc"></canvas>
+        <div class="pempty" id="pempty">${ICON.camera}<div>到现场后拍一张同角度的照片</div></div>
+        <span class="tag" id="ptag" hidden>实景</span></div>
+    </div>
+    <div class="adj" id="adj" hidden>
+      <label class="field"><span>叠加动画</span><input type="range" id="al" min="0" max="100" value="${Math.round(CMP.alpha * 100)}"><b id="alv">${Math.round(CMP.alpha * 100)}%</b></label>
+      <div class="sub2">拖动 / 双指缩放实景照片，和动画对齐（叠加只用于对齐，不会出现在对比图里）<button id="reset">复位</button></div>
+      <div class="seg" id="seg"><button data-l="v">上下拼</button><button data-l="h">左右拼</button></div>
+      <button class="btn primary" id="make">${ICON.image}生成对比图</button>
+    </div>
+    <div class="cta">
+      <button class="btn primary" id="live">${ICON.camera}实时取景，对准动画画面拍</button>
+      <div class="two">
+        <label class="btn">${ICON.camera}拍照<input type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn">${ICON.image}从相册选<input type="file" accept="image/*" hidden></label>
+      </div>
+    </div>
+    <section class="online">
+      <div class="section-h"><h2>在线工具</h2><span>需要联网</span></div>
+      <div class="olinks">
+        ${L.compose ? `<a class="olink" href="${L.compose}" target="_blank" rel="noopener"><b>调色对比</b><span>compose.anitabi.cn · 把照片调成动画色调、抠角色合成</span>${ICON.ext}</a>` : ""}
+        <a class="olink" href="${L.merge}" target="_blank" rel="noopener"><b>拼图对比</b><span>lab.magiconch.com · 经典上下拼图，带水印</span>${ICON.ext}</a>
+      </div>
+      ${L.compose ? `<p class="small">调色对比只能载入 anitabi 上的截图，和本页这张可能不完全相同；拼图对比用的是本页这张。</p>` : ""}
+    </section>
+  </div>`;
+
+  app.querySelectorAll("[data-rep]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); location.replace(a.getAttribute("href")); }));
+  const on = app.querySelector(".strip .on");
+  if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
+  app.querySelectorAll(".olink").forEach((a) => a.addEventListener("click", (e) => {
+    if (navigator.onLine === false) { e.preventDefault(); toast("现在没有网络，在线工具打不开；本页的对比功能可以离线用", 3000); }
+  }));
+
+  const pc = $("#pc"), pbox = $("#pbox");
+  let anime = null;
+  loadImg(sh.src).then((i) => { anime = i; paint(); }).catch(() => {});
+  function paint() {
+    const has = !!CMP.photo;
+    $("#pempty").hidden = has; $("#ptag").hidden = !has; $("#adj").hidden = !has;
+    pbox.classList.toggle("has", has);
+    $("#live").innerHTML = ICON.camera + (has ? "重新取景" : "实时取景，对准动画画面拍");
+    $("#live").classList.toggle("primary", !has);
+    app.querySelectorAll("#seg [data-l]").forEach((b) => b.classList.toggle("on", b.dataset.l === CMP.layout));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), w = pbox.clientWidth, h = Math.round(w * 9 / 16);
+    if (pc.width !== Math.round(w * dpr)) { pc.width = Math.round(w * dpr); pc.height = Math.round(h * dpr); }
+    const ctx = pc.getContext("2d");
+    ctx.clearRect(0, 0, pc.width, pc.height);
+    if (!has) return;
+    drawCover(ctx, CMP.photo.img, 0, 0, pc.width, pc.height, CMP.s, CMP.ox, CMP.oy);
+    if (anime && CMP.alpha > 0) { ctx.globalAlpha = CMP.alpha; drawCover(ctx, anime, 0, 0, pc.width, pc.height); ctx.globalAlpha = 1; }
+  }
+  let raf = 0;
+  const repaint = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); };
+  window.addEventListener("resize", repaint);
+
+  // pan / pinch the photo inside its 16:9 box
+  const pts = new Map(); let st = null;
+  const snap = () => {
+    const v = [...pts.values()], b = pc.getBoundingClientRect();
+    const cx = v.reduce((a, p) => a + p.x, 0) / v.length, cy = v.reduce((a, p) => a + p.y, 0) / v.length;
+    return { b, s: CMP.s, ox: CMP.ox, oy: CMP.oy, cx, cy, d: v.length > 1 ? Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y) : 0 };
+  };
+  pc.addEventListener("pointerdown", (e) => {
+    if (!CMP.photo) return;
+    pc.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); st = snap();
+  });
+  pc.addEventListener("pointermove", (e) => {
+    if (!pts.has(e.pointerId) || !st) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const n = snap(), { b } = st;
+    const ns = pts.size > 1 && st.d ? clamp(st.s * n.d / st.d, 1, 8) : st.s;
+    // keep the photo point under the fingers fixed (coordinates relative to the box centre, in box units)
+    const px0 = (st.cx - b.left) / b.width - 0.5, py0 = (st.cy - b.top) / b.height - 0.5;
+    const px = (n.cx - b.left) / b.width - 0.5, py = (n.cy - b.top) / b.height - 0.5;
+    CMP.s = ns; CMP.ox = px - (px0 - st.ox) * ns / st.s; CMP.oy = py - (py0 - st.oy) * ns / st.s;
+    clampView(); repaint();
+  });
+  const up = (e) => { pts.delete(e.pointerId); st = pts.size ? snap() : null; };
+  pc.addEventListener("pointerup", up); pc.addEventListener("pointercancel", up);
+
+  $("#al").addEventListener("input", (e) => { CMP.alpha = e.target.value / 100; $("#alv").textContent = e.target.value + "%"; repaint(); });
+  $("#reset").addEventListener("click", () => { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; repaint(); });
+  app.querySelectorAll("#seg [data-l]").forEach((b) => b.addEventListener("click", () => { CMP.layout = b.dataset.l; store.set("cmpLayout", CMP.layout); paint(); }));
+  app.querySelectorAll('.cta input[type="file"]').forEach((inp) => inp.addEventListener("change", async () => {
+    const f = inp.files && inp.files[0]; inp.value = "";
+    if (f && await setPhoto(f, new Date(f.lastModified || Date.now()))) { paint(); pbox.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  }));
+  $("#live").addEventListener("click", () => openCamera(sh, async (blob) => { if (await setPhoto(blob, new Date())) paint(); }));
+  $("#make").addEventListener("click", () => { if (anime && CMP.photo) showResult(composite(s, sh, anime), `${TITLE}_${s.no}-${k}.jpg`); });
+  paint();
+  cleanup = () => { window.removeEventListener("resize", repaint); if (modalOpen) modalOpen.drop(); };
+}
+
+// the shareable comparison image: anime on top / left, photo below / right, a caption strip at the bottom
+function composite(s, sh, anime) {
+  const W = 1280, H = 720, m = 22, foot = 104, v = CMP.layout === "v", r = region(s.region);
+  const cw = v ? W + 2 * m : 2 * W + 3 * m, ch = (v ? 2 * H + 3 * m : H + 2 * m) + foot - m;
+  const c = document.createElement("canvas"); c.width = cw; c.height = ch;
+  const x = c.getContext("2d");
+  const font = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+  x.fillStyle = "#faf7f5"; x.fillRect(0, 0, cw, ch);
+  const bx = v ? m : 2 * m + W, by = v ? 2 * m + H : m;
+  drawCover(x, anime, m, m, W, H);
+  drawCover(x, CMP.photo.img, bx, by, W, H, CMP.s, CMP.ox, CMP.oy);
+  const tag = (t, tx, ty) => {
+    x.font = `600 26px ${font}`;
+    const w = x.measureText(t).width + 28;
+    x.fillStyle = "rgba(0,0,0,.55)"; x.beginPath();
+    if (x.roundRect) x.roundRect(tx, ty, w, 44, 12); else x.rect(tx, ty, w, 44);
+    x.fill(); x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(t, tx + 14, ty + 23);
+  };
+  tag(`动画 · ${sh.cap}`, m + 16, m + 16);
+  tag(`实景 · ${fmtDate(CMP.date || new Date())}`, bx + 16, by + 16);
+  const fy = ch - foot + 6, right = cw - m;
+  x.textBaseline = "alphabetic";
+  x.font = `700 26px ${font}`;
+  const nw = x.measureText(s.no).width + 22;
+  x.fillStyle = r.color; x.beginPath();
+  if (x.roundRect) x.roundRect(m, fy + 12, nw, 40, 10); else x.rect(m, fy + 12, nw, 40);
+  x.fill(); x.fillStyle = "#fff"; x.fillText(s.no, m + 11, fy + 42);
+  x.font = `600 22px ${font}`;
+  const brand = `${TITLE} · 圣地巡礼`;
+  const bw = x.measureText(brand).width;
+  x.fillStyle = "#c2185b"; x.fillText(brand, right - bw, fy + 40);
+  const fit = (t, maxw) => { if (x.measureText(t).width <= maxw) return t; while (t && x.measureText(t + "…").width > maxw) t = t.slice(0, -1); return t + "…"; };
+  x.font = `700 32px ${font}`; x.fillStyle = "#1f1a1d";
+  x.fillText(fit(s.name, right - bw - 40 - (m + nw + 14)), m + nw + 14, fy + 43);
+  x.font = `400 21px ${font}`; x.fillStyle = "#7a6f74";
+  x.fillText(fit(`${s.jp} · ${r.name}`, cw - 2 * m), m, fy + 80);
+  return c;
+}
+
+function showResult(canvas, name) {
+  canvas.toBlob((blob) => {
+    if (!blob) { toast("生成失败，请重试"); return; }
+    const url = URL.createObjectURL(blob);
+    let file = null;
+    try { file = new File([blob], name, { type: "image/jpeg" }); } catch (e) { /* old Safari */ }
+    const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+    const el = document.createElement("div");
+    el.className = "sheet";
+    el.innerHTML = `<div class="sheet-in"><img src="${url}" alt="对比图">
+      <div class="sheet-btns">
+        ${canShare ? `<button class="btn primary" data-a="share">分享 / 存到相册</button>` : ""}
+        <a class="btn ${canShare ? "" : "primary"}" href="${url}" download="${esc(name)}">下载图片</a>
+        <button class="btn" data-a="close">完成</button>
+      </div>
+      <p>${canShare ? "iPhone：点「分享 / 存到相册」→「存储图像」。" : ""}也可以长按图片保存。</p></div>`;
+    const m = modal(el, () => URL.revokeObjectURL(url));
+    el.addEventListener("click", (e) => { if (e.target === el) m.close(); });
+    $('[data-a="close"]', el).addEventListener("click", () => m.close());
+    const sb = $('[data-a="share"]', el);
+    if (sb) sb.addEventListener("click", async () => {
+      try { await navigator.share({ files: [file], title: name }); } catch (e) { /* cancelled */ }
+    });
+  }, "image/jpeg", 0.92);
+}
+
+// live viewfinder with the anime frame as a translucent guide
+async function openCamera(sh, onShot) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast("这个浏览器不能实时取景，请用「拍照」", 3000); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch (e) { toast("没有拿到相机权限：请在浏览器设置里允许相机，或改用「拍照」", 3500); return; }
+  const el = document.createElement("div");
+  el.className = "cam";
+  el.innerHTML = `<div class="cam-frame"><video playsinline muted autoplay></video><img class="ghost" src="${sh.src}" alt=""><i class="flash"></i></div>
+    <div class="cam-bar">
+      <button class="cam-x" aria-label="关闭">✕</button>
+      <label class="cam-al"><span>叠加</span><input type="range" min="0" max="100" value="${Math.round(Math.max(CMP.alpha, 0.35) * 100)}"></label>
+      <button class="shutter" aria-label="拍摄"></button>
+    </div>
+    <div class="cam-tip">把动画画面和实景对齐后按快门 · 横过来拍更清楚</div>`;
+  const video = $("video", el), ghost = $(".ghost", el), frame = $(".cam-frame", el), al = $("input", el);
+  const stop = () => stream.getTracks().forEach((t) => t.stop());
+  const m = modal(el, stop);
+  video.srcObject = stream;
+  video.play().catch(() => {});
+  ghost.style.opacity = al.value / 100;
+  al.addEventListener("input", () => { ghost.style.opacity = al.value / 100; });
+  $(".cam-x", el).addEventListener("click", () => m.close());
+  $(".shutter", el).addEventListener("click", () => {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw) return;
+    // crop exactly what the 16:9 frame shows (video is object-fit: cover)
+    const bw = frame.clientWidth, bh = frame.clientHeight, sc = Math.max(bw / vw, bh / vh);
+    const cw = bw / sc, chh = bh / sc, c = document.createElement("canvas");
+    c.width = Math.round(cw); c.height = Math.round(chh);
+    c.getContext("2d").drawImage(video, (vw - cw) / 2, (vh - chh) / 2, cw, chh, 0, 0, c.width, c.height);
+    frame.classList.add("flashing");
+    c.toBlob((b) => { m.close(); if (b) onShot(b); }, "image/jpeg", 0.92);
+  });
+}
+
 /* ---------------- router with scroll memory ---------------- */
 const scrolls = {};
+let cleanup = null; // page teardown (camera, modals) run before the next route
 let cur = null;
 function go(h) { location.hash = h; }
 function route() {
   if (cur != null) scrolls[cur] = window.scrollY;
-  const h = location.hash || "#/";
+  if (cleanup) { const f = cleanup; cleanup = null; f(); }
+  const h = location.hash || "#/", prev = cur;
   cur = h;
-  const m = h.match(/^#\/(r|s)\/(.+)$/);
+  const m = h.match(/^#\/(r|s|c)\/(.+)$/);
+  let y = scrolls[h] || 0;
   if (!m) renderHome();
   else if (m[1] === "r") renderRegion(m[2]);
-  else renderSpot(decodeURIComponent(m[2]));
-  const y = m && m[1] === "s" ? 0 : (scrolls[h] || 0);
+  else if (m[1] === "s") { renderSpot(decodeURIComponent(m[2])); y = 0; }
+  else {
+    const c = decodeURIComponent(m[2]).match(/^(.+)\/(\d+)$/);
+    renderCompare(c ? c[1] : decodeURIComponent(m[2]), c ? c[2] : 1);
+    // switching frames inside the same spot keeps the scroll position
+    y = prev && c && prev.startsWith(`#/c/${c[1]}/`) ? window.scrollY : 0;
+  }
   window.scrollTo(0, y);
 }
 window.addEventListener("hashchange", () => { if (viewer.isOpen) viewer.close(true); route(); });

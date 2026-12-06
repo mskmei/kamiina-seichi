@@ -35,6 +35,7 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC",
@@ -229,3 +230,71 @@ img { display: block; max-width: 100%; }
 .toast[hidden] { display: none; }
 .empty { text-align: center; color: var(--muted); padding: 30px 0; }
 mark { background: var(--accent-soft); color: inherit; border-radius: 3px; }
+
+/* ---------- compare page ---------- */
+.strip { display: flex; gap: 8px; overflow-x: auto; margin: 4px -16px 12px; padding: 2px 16px 6px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.strip::-webkit-scrollbar { display: none; }
+.strip a { position: relative; flex: none; width: 92px; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; scroll-snap-align: center;
+  outline: 2px solid transparent; outline-offset: -2px; opacity: .62; transition: opacity .15s; }
+.strip a.on { outline-color: var(--accent); opacity: 1; }
+.strip img { width: 100%; height: 100%; object-fit: cover; }
+.strip span { position: absolute; left: 4px; bottom: 3px; font-size: 11px; color: #fff; background: rgba(0,0,0,.55); border-radius: 6px; padding: 0 5px; }
+.cmp { display: grid; gap: 10px; }
+.cbox { position: relative; aspect-ratio: 16/9; border-radius: var(--radius); overflow: hidden; background: var(--surface-2); box-shadow: var(--shadow); }
+.cbox > img, .cbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cbox canvas { touch-action: none; }
+.cbox.photo:not(.has) { box-shadow: none; border: 2px dashed var(--line); background: transparent; }
+.cbox .tag { position: absolute; left: 8px; top: 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,.5); padding: 2px 8px; border-radius: 8px; pointer-events: none; }
+.pempty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; color: var(--muted); font-size: 13px; text-align: center; padding: 0 20px; }
+.pempty svg { width: 30px; height: 30px; }
+.adj { margin-top: 12px; display: grid; gap: 10px; }
+.field { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 8px 14px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); }
+.field input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.field b { width: 40px; text-align: right; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sub2 { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.sub2 button { color: var(--accent); font-weight: 600; margin-left: 6px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; gap: 3px; background: var(--surface-2); border-radius: 13px; }
+.seg button { height: 38px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.cta { margin-top: 12px; display: grid; gap: 8px; }
+.cta .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cta label.btn { cursor: pointer; }
+.online .olinks { display: grid; gap: 8px; }
+.olink { position: relative; display: grid; gap: 1px; padding: 11px 44px 11px 14px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); }
+.olink b { font-size: 15px; }
+.olink span { font-size: 12px; color: var(--muted); }
+.olink svg { position: absolute; right: 14px; top: 50%; width: 18px; height: 18px; margin-top: -9px; color: var(--muted); }
+.online .small { font-size: 12px; color: var(--muted); margin: 8px 4px 0; }
+
+/* result sheet */
+.sheet { position: fixed; inset: 0; z-index: 56; background: rgba(10, 6, 8, .72); display: grid; place-items: center; padding: calc(12px + var(--safe-t)) 12px calc(12px + var(--safe-b)); }
+.sheet-in { width: min(100%, 560px); max-height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 10px; }
+.sheet-in img { width: 100%; height: 100%; object-fit: contain; min-height: 0; border-radius: 12px; -webkit-touch-callout: default; }
+.sheet-btns { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.sheet-btns .btn { height: 46px; padding: 0 10px; font-size: 15px; white-space: nowrap; }
+.sheet p { margin: 0; text-align: center; color: #e9dfe3; font-size: 12px; }
+
+/* live viewfinder */
+.cam { position: fixed; inset: 0; z-index: 57; background: #000; color: #fff; display: flex; flex-direction: column; justify-content: center;
+  padding: var(--safe-t) 0 var(--safe-b); touch-action: none; }
+.cam-frame { position: relative; width: min(100vw, calc((100vh - 190px) * 16 / 9)); aspect-ratio: 16/9; margin: 0 auto; overflow: hidden; background: #111; }
+.cam-frame video, .cam-frame .ghost { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam-frame .ghost { pointer-events: none; }
+.cam-frame .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.cam-frame.flashing .flash { animation: flash .25s; }
+@keyframes flash { 0% { opacity: .9; } 100% { opacity: 0; } }
+.cam-bar { display: grid; grid-template-columns: 48px 1fr 72px; align-items: center; gap: 14px; padding: 18px 20px 6px; }
+.cam-x { width: 44px; height: 44px; border-radius: 50%; background: rgba(255,255,255,.16); font-size: 18px; color: #fff; }
+.cam-al { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cam-al input { flex: 1; min-width: 0; accent-color: #fff; }
+.shutter { width: 70px; height: 70px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px #000, 0 0 0 7px #fff; }
+.shutter:active { transform: scale(.94); }
+.cam-tip { text-align: center; font-size: 12px; opacity: .7; padding: 6px 16px 10px; }
+@media (orientation: landscape) and (max-height: 560px) {
+  .cam { flex-direction: row; align-items: center; padding: 0 var(--safe-b) 0 0; }
+  .cam-frame { width: min(calc(100vw - 120px), calc(100vh * 16 / 9)); margin: 0; flex: none; }
+  .cam-bar { flex: 1; grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; justify-items: center; height: 100%; padding: 14px 0; }
+  .cam-al { writing-mode: vertical-lr; direction: rtl; }
+  .cam-al input { width: 24px; height: 140px; writing-mode: vertical-lr; }
+  .cam-tip { display: none; }
+}
