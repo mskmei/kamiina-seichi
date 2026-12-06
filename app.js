@@ -13,6 +13,7 @@ const ICON = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
   split: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 3v18"/></svg>',
+  stamp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 7h3a2 2 0 0 1 2 2v3H5v-3a2 2 0 0 1 2-2h3z"/><path d="M5 20h14"/></svg>',
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>',
   nav: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>',
 };
@@ -28,16 +29,9 @@ const saveVisited = () => store.set("visited", [...visited]);
 let D = null; // data.json
 const app = $("#app");
 
-function toast(msg, ms = 1800, action) {
+function toast(msg, ms = 1800) {
   const t = $("#toast");
-  t.textContent = msg;
-  if (action) {
-    const b = document.createElement("button");
-    b.className = "t-act"; b.textContent = action.label;
-    b.addEventListener("click", () => { t.hidden = true; action.run(); });
-    t.appendChild(b);
-  }
-  t.hidden = false;
+  t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 
@@ -105,7 +99,7 @@ function renderHome() {
       </details>
       <details><summary>使用说明</summary>
         <p>地点页最上方的「在 Google 地图中打开」用于导航（需要联网）。</p>
-        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐，再用「动画调色」把照片调成动画的色调（默认只需调强度；「细节调整」里可换参考截图、天空单独调色、影调、柔光、鲜艳、亮度、对比、色温），「调色前后」划片看效果，「拼接动画」看左动画右实景的自然拼接；最后生成上下 / 左右 / 拼接 / 三联 / 单张对比图，分享或存到相册。这些都能离线用。对比页下方还有两个在线工具作备用。</p>
+        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐，再用「动画调色」把照片调成动画的色调（默认只需调强度；「细节调整」里可换参考截图、天空单独调色、影调、柔光、鲜艳、亮度、对比、色温），「调色前后」划片看效果，「拼接动画」看左动画右实景的自然拼接；最后生成上下 / 左右 / 拼接 / 三联 / 单张对比图（默认只有图片和边框，边框颜色、宽度可调；右上角「水印」加上点位信息和署名），分享或存到相册。这些都能离线用。对比页下方还有两个在线工具作备用。</p>
         <p>截图右上角按钮可全屏放大，双指缩放、左右滑动切换。</p>
         <p>右侧圆圈 / 地点页的「打卡」按钮可以记录去过的地方，只保存在本机。</p>
         <p>地点按步行路线编号，与 Google My Map 和 PDF 攻略一致。</p>
@@ -314,12 +308,9 @@ async function setPhoto(blob, date) {
 }
 function removePhoto() {
   const key = CMP.key, sl = SLOTS.get(key);
+  if (sl) URL.revokeObjectURL(sl.url);
   SLOTS.delete(key); PHOTO_KEYS.delete(key); idb.del(key);
   CMP.photo = null; useSlot(key);
-  return sl && (() => { // undo
-    SLOTS.set(key, sl); PHOTO_KEYS.add(key); idb.put(key, record(sl)).then((ok) => { sl.saved = ok; });
-    if (CMP.key === key) { CMP.photo = null; useSlot(key); }
-  });
 }
 
 // a full-screen layer that the phone's back button / gesture closes
@@ -564,8 +555,7 @@ function renderCompare(no, k) {
   $("#al").addEventListener("input", (e) => { CMP.alpha = e.target.value / 100; $("#alv").textContent = e.target.value + "%"; repaint(); });
   $("#reset").addEventListener("click", () => { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; saveView(); repaint(); });
   $("#pdel").addEventListener("click", () => {
-    const undo = removePhoto(); CMP.view = ""; paint();
-    toast("已移除这张实景照片", 5000, undo && { label: "撤销", run: () => { undo(); paint(); } });
+    removePhoto(); CMP.view = ""; paint();
   });
   $("#reuse").addEventListener("click", async () => {
     const sl = reuseKey && await loadSlot(reuseKey);
@@ -609,18 +599,18 @@ function renderCompare(no, k) {
   $("#make").addEventListener("click", () => {
     if (!anime || !CMP.photo) return;
     if (CMP.g.on && !REF.stats) { toast("调色参考还在加载，请稍等"); return; }
-    showResult(composite(s, sh, anime), `${TITLE}_${s.no}-${k}.jpg`);
+    openResult(s, sh, anime, `${TITLE}_${s.no}-${k}.jpg`);
   });
   paint();
   cleanup = () => { saveView(); window.removeEventListener("resize", repaint); if (modalOpen) modalOpen.drop(); };
 }
 
-// the shareable image: panels in a column / row (or one seamed panel), then a caption strip
-function composite(s, sh, anime) {
-  const W = 1280, H = 720, m = 22, foot = 104, r = region(s.region), graded = CMP.g.on && !!REF.stats;
+// the shareable image. Plain by default (images + border only); the watermark adds frame tags, a caption strip and the signature.
+const SIGN = "一只真白(@mskmei)"; // bottom-right of the watermark; "" = none
+function compositePanels(s, sh, anime) { // expensive part (grading at export size), once per result sheet
+  const W = 1280, H = 720, graded = CMP.g.on && !!REF.stats;
   const photo = photoView(W, H, {}, false), raw = graded ? cropPhoto(W, H) : photo;
-  const date = fmtDate(CMP.date || new Date());
-  const tA = `动画 · ${sh.cap}`, tP = `实景 · ${date}`;
+  const date = fmtDate(CMP.date || new Date()), tA = `动画 · ${sh.cap}`, tP = `实景 · ${date}`;
   let panels, row = false;
   switch (CMP.layout) {
     case "h": panels = [[anime, tA], [photo, tP]]; row = true; break;
@@ -629,12 +619,17 @@ function composite(s, sh, anime) {
     case "s": panels = [["seam", ""]]; break;
     default: panels = [[anime, tA], [photo, tP]];
   }
-  const n = panels.length;
-  const cw = row ? n * W + (n + 1) * m : W + 2 * m, ch = (row ? H + m : n * H + n * m) + foot;
+  return { s, W, H, panels, row, anime, photo, tA, tP };
+}
+function composite(P, o) { // o: { wm, border, color }
+  const { s, W, H, panels, row, anime, photo, tA, tP } = P, r = region(s.region);
+  const m = o.border, n = panels.length, foot = o.wm ? 104 : 0, pad = Math.max(m, 22);
+  const cw = row ? n * W + (n + 1) * m : W + 2 * m;
+  const ch = (row ? H + 2 * m : n * H + (n + 1) * m) + (o.wm ? foot - m : 0);
   const c = document.createElement("canvas"); c.width = cw; c.height = ch;
   const x = c.getContext("2d");
   const font = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
-  x.fillStyle = "#faf7f5"; x.fillRect(0, 0, cw, ch);
+  x.fillStyle = o.color; x.fillRect(0, 0, cw, ch);
   const rr = (px, py, w, h, rad) => { x.beginPath(); if (x.roundRect) x.roundRect(px, py, w, h, rad); else x.rect(px, py, w, h); };
   const tag = (t, tx, ty, alignRight) => {
     x.font = `600 26px ${font}`; x.textBaseline = "middle";
@@ -644,55 +639,91 @@ function composite(s, sh, anime) {
   };
   panels.forEach(([img, t], i) => {
     const px = row ? m + i * (W + m) : m, py = row ? m : m + i * (H + m);
-    if (img === "seam") {
-      drawSeam(x, anime, photo, px, py, W, H, CMP.seam);
-      tag(tA, px + 16, py + 16); tag(tP, px + W - 16, py + 16, true);
-    } else {
-      drawCover(x, img, px, py, W, H);
-      tag(t, px + 16, py + 16);
-    }
+    if (img === "seam") drawSeam(x, anime, photo, px, py, W, H, CMP.seam);
+    else drawCover(x, img, px, py, W, H);
+    if (!o.wm) return;
+    if (img === "seam") { tag(tA, px + 16, py + 16); tag(tP, px + W - 16, py + 16, true); } else tag(t, px + 16, py + 16);
   });
-  const fy = ch - foot + 6, right = cw - m;
+  if (!o.wm) return c;
+  // caption strip; text colour follows the border colour
+  const hex = o.color.replace("#", ""), lum = (0.299 * parseInt(hex.slice(0, 2), 16) + 0.587 * parseInt(hex.slice(2, 4), 16) + 0.114 * parseInt(hex.slice(4, 6), 16)) / 255;
+  const dark = lum < 0.5, ink = dark ? "#ffffff" : "#1f1a1d", mute = dark ? "rgba(255,255,255,.7)" : "#7a6f74", brandC = dark ? "#ff9cc0" : "#c2185b";
+  const fy = ch - foot + 6, right = cw - pad;
   x.textBaseline = "alphabetic";
   x.font = `700 26px ${font}`;
   const nw = x.measureText(s.no).width + 22;
-  x.fillStyle = r.color; rr(m, fy + 12, nw, 40, 10); x.fill();
-  x.fillStyle = "#fff"; x.fillText(s.no, m + 11, fy + 42);
+  x.fillStyle = r.color; rr(pad, fy + 12, nw, 40, 10); x.fill();
+  x.fillStyle = "#fff"; x.fillText(s.no, pad + 11, fy + 42);
   x.font = `600 22px ${font}`;
   const brand = `${TITLE} · 圣地巡礼`, bw = x.measureText(brand).width;
-  x.fillStyle = "#c2185b"; x.fillText(brand, right - bw, fy + 40);
+  x.fillStyle = brandC; x.fillText(brand, right - bw, fy + 40);
   const fit = (t, maxw) => { if (x.measureText(t).width <= maxw) return t; while (t && x.measureText(t + "…").width > maxw) t = t.slice(0, -1); return t + "…"; };
-  x.font = `700 32px ${font}`; x.fillStyle = "#1f1a1d";
-  x.fillText(fit(s.name, right - bw - 40 - (m + nw + 14)), m + nw + 14, fy + 43);
-  x.font = `400 21px ${font}`; x.fillStyle = "#7a6f74";
-  x.fillText(fit(`${s.jp} · ${r.name}`, cw - 2 * m), m, fy + 80);
+  x.font = `700 32px ${font}`; x.fillStyle = ink;
+  x.fillText(fit(s.name, right - bw - 40 - (pad + nw + 14)), pad + nw + 14, fy + 43);
+  x.font = `500 21px ${font}`;
+  const sw = SIGN ? x.measureText(SIGN).width : 0;
+  if (SIGN) { x.fillStyle = mute; x.fillText(SIGN, right - sw, fy + 80); }
+  x.font = `400 21px ${font}`; x.fillStyle = mute;
+  x.fillText(fit(`${s.jp} · ${r.name}`, cw - 2 * pad - sw - 30), pad, fy + 80);
   return c;
 }
 
-function showResult(canvas, name) {
-  canvas.toBlob((blob) => {
-    if (!blob) { toast("生成失败，请重试"); return; }
-    const url = URL.createObjectURL(blob);
-    let file = null;
-    try { file = new File([blob], name, { type: "image/jpeg" }); } catch (e) { /* old Safari */ }
-    const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
-    const el = document.createElement("div");
-    el.className = "sheet";
-    el.innerHTML = `<div class="sheet-in"><img src="${url}" alt="对比图">
-      <div class="sheet-btns">
-        ${canShare ? `<button class="btn primary" data-a="share">分享 / 存到相册</button>` : ""}
-        <a class="btn ${canShare ? "" : "primary"}" href="${url}" download="${esc(name)}">下载图片</a>
-        <button class="btn" data-a="close">完成</button>
-      </div>
-      <p>${canShare ? "iPhone：点「分享 / 存到相册」→「存储图像」。" : ""}也可以长按图片保存。</p></div>`;
-    const m = modal(el, () => URL.revokeObjectURL(url));
-    el.addEventListener("click", (e) => { if (e.target === el) m.close(); });
-    $('[data-a="close"]', el).addEventListener("click", () => m.close());
-    const sb = $('[data-a="share"]', el);
-    if (sb) sb.addEventListener("click", async () => {
-      try { await navigator.share({ files: [file], title: name }); } catch (e) { /* cancelled */ }
+const BORDER_COLORS = ["#ffffff", "#eeeeee", "#faf7f5", "#f8bbd0", "#333333", "#000000"];
+function openResult(s, sh, anime, name) {
+  const P = compositePanels(s, sh, anime);
+  const o = { wm: !!store.get("wm", false), border: +store.get("bd", 0) || 0, color: store.get("bc", "#ffffff") };
+  const el = document.createElement("div");
+  el.className = "sheet";
+  el.innerHTML = `<div class="sheet-in">
+    <div class="sheet-top"><button class="st-btn" data-a="close">完成</button><b>对比图</b>
+      <button class="st-btn wm ${o.wm ? "on" : ""}" data-a="wm" aria-pressed="${o.wm}">${ICON.stamp}水印</button></div>
+    <div class="sheet-img"><img alt="对比图"></div>
+    <div class="sheet-opts">
+      <div class="swatches">${BORDER_COLORS.map((c) => `<button data-c="${c}" style="background:${c}" aria-label="边框颜色 ${c}"></button>`).join("")}
+        <label class="cpick" aria-label="自定义颜色"><input type="color" value="${o.color}"></label></div>
+      <label class="gs"><span>边框</span><input type="range" id="bd" min="0" max="60" step="2" value="${o.border}"><b>${o.border}</b></label>
+    </div>
+    <div class="sheet-btns">
+      <button class="btn primary" data-a="share" hidden>分享 / 存到相册</button>
+      <a class="btn" data-a="dl" download="${esc(name)}">下载图片</a>
+    </div>
+    <p class="sheet-tip">也可以长按图片保存</p></div>`;
+  let url = null, file = null, raf = 0;
+  const img = $(".sheet-img img", el), dl = $('[data-a="dl"]', el), sb = $('[data-a="share"]', el);
+  const m = modal(el, () => { if (url) URL.revokeObjectURL(url); });
+  const sync = () => {
+    el.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("on", b.dataset.c === o.color));
+    $(".cpick", el).classList.toggle("on", !BORDER_COLORS.includes(o.color));
+    $(".cpick", el).style.background = BORDER_COLORS.includes(o.color) ? "" : o.color;
+    $('[data-a="wm"]', el).classList.toggle("on", o.wm);
+    $("#bd", el).nextElementSibling.textContent = o.border;
+  };
+  const render = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      composite(P, o).toBlob((blob) => {
+        if (!blob) { toast("生成失败，请重试"); return; }
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(blob); img.src = url; dl.href = url;
+        try { file = new File([blob], name, { type: "image/jpeg" }); } catch (e) { file = null; }
+        const can = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+        sb.hidden = !can; dl.classList.toggle("primary", !can);
+        $(".sheet-tip", el).textContent = (can ? "iPhone：「分享 / 存到相册」→「存储图像」；" : "") + "也可以长按图片保存";
+      }, "image/jpeg", 0.92);
     });
-  }, "image/jpeg", 0.92);
+  };
+  const save = () => { store.set("wm", o.wm); store.set("bd", o.border); store.set("bc", o.color); };
+  el.addEventListener("click", (e) => { if (e.target === el) m.close(); });
+  $('[data-a="close"]', el).addEventListener("click", () => m.close());
+  $('[data-a="wm"]', el).addEventListener("click", () => { o.wm = !o.wm; save(); sync(); render(); });
+  el.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => { o.color = b.dataset.c; save(); sync(); render(); }));
+  $(".cpick input", el).addEventListener("input", (e) => { o.color = e.target.value; sync(); render(); });
+  $(".cpick input", el).addEventListener("change", save);
+  $("#bd", el).addEventListener("input", (e) => { o.border = +e.target.value; sync(); render(); });
+  $("#bd", el).addEventListener("change", save);
+  sb.addEventListener("click", async () => { try { await navigator.share({ files: [file], title: name }); } catch (e) { /* cancelled */ } });
+  sync(); render();
 }
 
 // live viewfinder with the anime frame as a translucent guide
