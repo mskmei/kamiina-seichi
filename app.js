@@ -97,7 +97,7 @@ function renderHome() {
       </details>
       <details><summary>使用说明</summary>
         <p>地点页最上方的「在 Google 地图中打开」用于导航（需要联网）。</p>
-        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐后生成上下 / 左右对比图，分享或存到相册。这些都能离线用。对比页下方还有 anitabi 调色对比、magiconch 拼图两个在线工具的入口。</p>
+        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐，再用「动画调色」把照片调成动画的色调（可选任意一张截图做参考，强度、影调、柔光、饱和、亮度、对比、色温都能调）；最后生成上下 / 左右 / 斜切 / 三联 / 单张对比图，分享或存到相册。这些都能离线用。对比页下方还有两个在线工具作备用。</p>
         <p>截图右上角按钮可全屏放大，双指缩放、左右滑动切换。</p>
         <p>右侧圆圈 / 地点页的「打卡」按钮可以记录去过的地方，只保存在本机。</p>
         <p>地点按步行路线编号，与 Google My Map 和 PDF 攻略一致。</p>
@@ -194,7 +194,8 @@ function renderSpot(no) {
 
 /* ---------------- compare: anime frame vs. a real photo, fully offline ---------------- */
 const TITLE = document.title.replace(/\s*巡礼手册\s*$/, "");
-const CMP = { no: null, k: 0, photo: null, date: null, s: 1, ox: 0, oy: 0, alpha: 0.35, layout: store.get("cmpLayout", "v") };
+const CMP = { no: null, k: 0, refK: null, photo: null, date: null, s: 1, ox: 0, oy: 0, alpha: 0.35,
+  layout: store.get("cmpLayout", "v"), g: Object.assign({ on: true }, Grade.DEFAULTS, store.get("grade", {})) };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const fmtDate = (d) => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
@@ -257,14 +258,49 @@ function onlineLinks(s, sh) {
   };
 }
 
+/* photo pipeline: aligned 16:9 crop -> (optional) anime grading. Caches keep slider drags cheap. */
+const REF = { src: null, stats: null, wait: null };
+function ensureRef(src, then) {
+  if (REF.src === src && (REF.stats || REF.wait)) { if (REF.stats) then(); return; }
+  REF.src = src; REF.stats = null;
+  REF.wait = loadImg(src).then((img) => {
+    if (REF.src !== src) return;
+    const c = document.createElement("canvas"); c.width = 480; c.height = 270;
+    drawCover(c.getContext("2d"), img, 0, 0, 480, 270);
+    REF.stats = Grade.stats(c); REF.wait = null; then();
+  }).catch(() => { REF.wait = null; });
+}
+function cropPhoto(w, h) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  drawCover(c.getContext("2d"), CMP.photo.img, 0, 0, w, h, CMP.s, CMP.ox, CMP.oy);
+  return c;
+}
+// cache: {key, crop, plan, planRef, out}; raw=true skips grading
+function photoView(w, h, cache, raw) {
+  const key = [w, h, CMP.s, CMP.ox, CMP.oy, CMP.photo.url].join("|");
+  if (cache.key !== key) { cache.key = key; cache.crop = cropPhoto(w, h); cache.plan = null; }
+  if (raw || !CMP.g.on || !REF.stats) return cache.crop;
+  if (!cache.plan || cache.planRef !== REF.src) { cache.plan = Grade.prepare(cache.crop, REF.stats); cache.planRef = REF.src; }
+  cache.out = cache.out || document.createElement("canvas");
+  return Grade.render(cache.plan, CMP.g, cache.out);
+}
+
+const GSLIDERS = [ // key, label, min, max, scale (slider units -> param), unit formatter
+  ["strength", "强度", 0, 100, 100], ["tone", "影调", 0, 100, 100], ["bloom", "柔光", 0, 100, 100],
+  ["sat", "饱和", -50, 50, 100], ["bright", "亮度", -25, 25, 1], ["contrast", "对比", -30, 30, 100], ["temp", "色温", -20, 20, 1],
+];
+const LAYOUTS = [["v", "上下"], ["h", "左右"], ["d", "斜切"], ["t", "三联"], ["p", "单张"]];
+
 function renderCompare(no, k) {
   const s = D.spots[no];
   if (!s || !s.shots.length) return go("#/");
   k = clamp(parseInt(k, 10) || 1, 1, s.shots.length);
-  const sh = s.shots[k - 1], r = region(s.region);
-  if (CMP.no !== no) { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; }
+  const sh = s.shots[k - 1];
+  if (CMP.no !== no) { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; CMP.refK = null; }
   CMP.no = no; CMP.k = k;
-  const L = onlineLinks(s, sh);
+  const refK = () => clamp(CMP.refK || k, 1, s.shots.length);
+  const L = onlineLinks(s, sh), g = CMP.g;
+  const gval = (key, sc) => Math.round(g[key] * sc);
   app.innerHTML = `<div class="page">
     <div class="topbar"><a class="icon-btn" href="#/s/${s.no}" aria-label="返回">${ICON.back}</a>
       <div class="t">对比 · ${s.no} ${esc(s.name)}</div><a class="icon-btn" href="#/" aria-label="首页">${ICON.home}</a></div>
@@ -279,7 +315,18 @@ function renderCompare(no, k) {
     <div class="adj" id="adj" hidden>
       <label class="field"><span>叠加动画</span><input type="range" id="al" min="0" max="100" value="${Math.round(CMP.alpha * 100)}"><b id="alv">${Math.round(CMP.alpha * 100)}%</b></label>
       <div class="sub2">拖动 / 双指缩放实景照片，和动画对齐（叠加只用于对齐，不会出现在对比图里）<button id="reset">复位</button></div>
-      <div class="seg" id="seg"><button data-l="v">上下拼</button><button data-l="h">左右拼</button></div>
+      <div class="grade ${g.on ? "on" : ""}" id="grade">
+        <div class="gh">
+          <label class="switch"><input type="checkbox" id="gon" ${g.on ? "checked" : ""}><i></i><span>动画调色</span></label>
+          <select id="gref" aria-label="调色参考">${s.shots.map((x, i) => `<option value="${i + 1}" ${i + 1 === refK() ? "selected" : ""}>参考 第${i + 1}张${i + 1 === k ? "（本张）" : ""}</option>`).join("")}</select>
+        </div>
+        <div class="gbody">
+          <div class="seg gmode" id="gmode"><button data-m="0">自然<small>保留原有色相，适合大多数照片</small></button><button data-m="1">精准<small>同角度同季节时更像动画</small></button></div>
+          ${GSLIDERS.map(([key, label, mn, mx, sc]) => `<label class="gs"><span>${label}</span><input type="range" data-g="${key}" min="${mn}" max="${mx}" value="${gval(key, sc)}"><b>${gval(key, sc)}</b></label>`).join("")}
+          <div class="gbtns"><button class="btn" id="hold">按住看原片</button><button class="btn" id="gdef">恢复默认</button></div>
+        </div>
+      </div>
+      <div class="seg seg5" id="seg">${LAYOUTS.map(([v, t]) => `<button data-l="${v}">${t}</button>`).join("")}</div>
       <button class="btn primary" id="make">${ICON.image}生成对比图</button>
     </div>
     <div class="cta">
@@ -290,12 +337,12 @@ function renderCompare(no, k) {
       </div>
     </div>
     <section class="online">
-      <div class="section-h"><h2>在线工具</h2><span>需要联网</span></div>
+      <div class="section-h"><h2>在线工具</h2><span>需要联网 · 备用</span></div>
       <div class="olinks">
-        ${L.compose ? `<a class="olink" href="${L.compose}" target="_blank" rel="noopener"><b>调色对比</b><span>compose.anitabi.cn · 把照片调成动画色调、抠角色合成</span>${ICON.ext}</a>` : ""}
-        <a class="olink" href="${L.merge}" target="_blank" rel="noopener"><b>拼图对比</b><span>lab.magiconch.com · 经典上下拼图，带水印</span>${ICON.ext}</a>
+        ${L.compose ? `<a class="olink" href="${L.compose}" target="_blank" rel="noopener"><b>调色对比 · anitabi</b><span>compose.anitabi.cn · 多一个 AI 抠角色合成</span>${ICON.ext}</a>` : ""}
+        <a class="olink" href="${L.merge}" target="_blank" rel="noopener"><b>拼图对比 · magiconch</b><span>lab.magiconch.com · 经典上下拼图</span>${ICON.ext}</a>
       </div>
-      ${L.compose ? `<p class="small">调色对比只能载入 anitabi 上的截图，和本页这张可能不完全相同；拼图对比用的是本页这张。</p>` : ""}
+      ${L.compose ? `<p class="small">anitabi 调色工具只能载入 anitabi 上的截图，可能和本页这张不同；本页自带的调色可以用任意一张截图做参考。</p>` : ""}
     </section>
   </div>`;
 
@@ -303,12 +350,13 @@ function renderCompare(no, k) {
   const on = app.querySelector(".strip .on");
   if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
   app.querySelectorAll(".olink").forEach((a) => a.addEventListener("click", (e) => {
-    if (navigator.onLine === false) { e.preventDefault(); toast("现在没有网络，在线工具打不开；本页的对比功能可以离线用", 3000); }
+    if (navigator.onLine === false) { e.preventDefault(); toast("现在没有网络，在线工具打不开；本页的对比和调色都可以离线用", 3000); }
   }));
 
-  const pc = $("#pc"), pbox = $("#pbox");
-  let anime = null;
+  const pc = $("#pc"), pbox = $("#pbox"), PV = {};
+  let anime = null, dragging = false, orig = false;
   loadImg(sh.src).then((i) => { anime = i; paint(); }).catch(() => {});
+  ensureRef(s.shots[refK() - 1].src, () => repaint());
   function paint() {
     const has = !!CMP.photo;
     $("#pempty").hidden = has; $("#ptag").hidden = !has; $("#adj").hidden = !has;
@@ -321,7 +369,9 @@ function renderCompare(no, k) {
     const ctx = pc.getContext("2d");
     ctx.clearRect(0, 0, pc.width, pc.height);
     if (!has) return;
-    drawCover(ctx, CMP.photo.img, 0, 0, pc.width, pc.height, CMP.s, CMP.ox, CMP.oy);
+    $("#ptag").textContent = orig ? "实景 · 原片" : CMP.g.on ? "实景 · 调色" : "实景";
+    // while dragging show the plain crop (re-grading every move is too slow on phones)
+    ctx.drawImage(photoView(pc.width, pc.height, PV, dragging || orig), 0, 0);
     if (anime && CMP.alpha > 0) { ctx.globalAlpha = CMP.alpha; drawCover(ctx, anime, 0, 0, pc.width, pc.height); ctx.globalAlpha = 1; }
   }
   let raf = 0;
@@ -343,6 +393,8 @@ function renderCompare(no, k) {
     if (!pts.has(e.pointerId) || !st) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const n = snap(), { b } = st;
+    if (!dragging && Math.hypot(n.cx - st.cx, n.cy - st.cy) < 3 && n.d === st.d) return;
+    dragging = true;
     const ns = pts.size > 1 && st.d ? clamp(st.s * n.d / st.d, 1, 8) : st.s;
     // keep the photo point under the fingers fixed (coordinates relative to the box centre, in box units)
     const px0 = (st.cx - b.left) / b.width - 0.5, py0 = (st.cy - b.top) / b.height - 0.5;
@@ -350,52 +402,102 @@ function renderCompare(no, k) {
     CMP.s = ns; CMP.ox = px - (px0 - st.ox) * ns / st.s; CMP.oy = py - (py0 - st.oy) * ns / st.s;
     clampView(); repaint();
   });
-  const up = (e) => { pts.delete(e.pointerId); st = pts.size ? snap() : null; };
+  const up = (e) => { pts.delete(e.pointerId); st = pts.size ? snap() : null; if (!pts.size && dragging) { dragging = false; repaint(); } };
   pc.addEventListener("pointerup", up); pc.addEventListener("pointercancel", up);
 
   $("#al").addEventListener("input", (e) => { CMP.alpha = e.target.value / 100; $("#alv").textContent = e.target.value + "%"; repaint(); });
   $("#reset").addEventListener("click", () => { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; repaint(); });
   app.querySelectorAll("#seg [data-l]").forEach((b) => b.addEventListener("click", () => { CMP.layout = b.dataset.l; store.set("cmpLayout", CMP.layout); paint(); }));
+
+  // grading controls
+  const saveG = () => store.set("grade", CMP.g);
+  $("#gon").addEventListener("change", (e) => { g.on = e.target.checked; $("#grade").classList.toggle("on", g.on); saveG(); repaint(); });
+  $("#gref").addEventListener("change", (e) => { CMP.refK = +e.target.value; ensureRef(s.shots[refK() - 1].src, repaint); });
+  app.querySelectorAll("[data-g]").forEach((inp) => {
+    const sc = GSLIDERS.find((x) => x[0] === inp.dataset.g)[4];
+    inp.addEventListener("input", () => { g[inp.dataset.g] = inp.value / sc; inp.nextElementSibling.textContent = inp.value; repaint(); });
+    inp.addEventListener("change", saveG);
+  });
+  const modeUI = () => app.querySelectorAll("#gmode [data-m]").forEach((b) => b.classList.toggle("on", +b.dataset.m === (g.mode ? 1 : 0)));
+  modeUI();
+  app.querySelectorAll("#gmode [data-m]").forEach((b) => b.addEventListener("click", () => { g.mode = +b.dataset.m; saveG(); modeUI(); repaint(); }));
+  $("#gdef").addEventListener("click", () => {
+    Object.assign(g, Grade.DEFAULTS); saveG(); modeUI();
+    app.querySelectorAll("[data-g]").forEach((inp) => {
+      const sc = GSLIDERS.find((x) => x[0] === inp.dataset.g)[4];
+      inp.value = Math.round(g[inp.dataset.g] * sc); inp.nextElementSibling.textContent = inp.value;
+    });
+    repaint();
+  });
+  const hold = $("#hold"), setOrig = (v) => { orig = v; hold.classList.toggle("on", v); repaint(); };
+  hold.addEventListener("pointerdown", (e) => { e.preventDefault(); setOrig(true); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach((t) => hold.addEventListener(t, () => setOrig(false)));
+  hold.addEventListener("contextmenu", (e) => e.preventDefault());
+
   app.querySelectorAll('.cta input[type="file"]').forEach((inp) => inp.addEventListener("change", async () => {
     const f = inp.files && inp.files[0]; inp.value = "";
     if (f && await setPhoto(f, new Date(f.lastModified || Date.now()))) { paint(); pbox.scrollIntoView({ block: "center", behavior: "smooth" }); }
   }));
   $("#live").addEventListener("click", () => openCamera(sh, async (blob) => { if (await setPhoto(blob, new Date())) paint(); }));
-  $("#make").addEventListener("click", () => { if (anime && CMP.photo) showResult(composite(s, sh, anime), `${TITLE}_${s.no}-${k}.jpg`); });
+  $("#make").addEventListener("click", () => {
+    if (!anime || !CMP.photo) return;
+    if (CMP.g.on && !REF.stats) { toast("调色参考还在加载，请稍等"); return; }
+    showResult(composite(s, sh, anime), `${TITLE}_${s.no}-${k}.jpg`);
+  });
   paint();
   cleanup = () => { window.removeEventListener("resize", repaint); if (modalOpen) modalOpen.drop(); };
 }
 
-// the shareable comparison image: anime on top / left, photo below / right, a caption strip at the bottom
+// the shareable image: panels in a column / row (or a diagonal split), then a caption strip
 function composite(s, sh, anime) {
-  const W = 1280, H = 720, m = 22, foot = 104, v = CMP.layout === "v", r = region(s.region);
-  const cw = v ? W + 2 * m : 2 * W + 3 * m, ch = (v ? 2 * H + 3 * m : H + 2 * m) + foot - m;
+  const W = 1280, H = 720, m = 22, foot = 104, r = region(s.region), graded = CMP.g.on && !!REF.stats;
+  const photo = photoView(W, H, {}, false), raw = graded ? cropPhoto(W, H) : photo;
+  const date = fmtDate(CMP.date || new Date());
+  const tA = `动画 · ${sh.cap}`, tP = `实景 · ${date}`;
+  let panels, row = false;
+  switch (CMP.layout) {
+    case "h": panels = [[anime, tA], [photo, tP]]; row = true; break;
+    case "t": panels = graded ? [[anime, tA], [raw, `实景原片 · ${date}`], [photo, "调色后"]] : [[anime, tA], [photo, tP]]; break;
+    case "p": panels = [[photo, tP]]; break;
+    case "d": panels = [["split", ""]]; break;
+    default: panels = [[anime, tA], [photo, tP]];
+  }
+  const n = panels.length;
+  const cw = row ? n * W + (n + 1) * m : W + 2 * m, ch = (row ? H + m : n * H + n * m) + foot;
   const c = document.createElement("canvas"); c.width = cw; c.height = ch;
   const x = c.getContext("2d");
   const font = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
   x.fillStyle = "#faf7f5"; x.fillRect(0, 0, cw, ch);
-  const bx = v ? m : 2 * m + W, by = v ? 2 * m + H : m;
-  drawCover(x, anime, m, m, W, H);
-  drawCover(x, CMP.photo.img, bx, by, W, H, CMP.s, CMP.ox, CMP.oy);
-  const tag = (t, tx, ty) => {
-    x.font = `600 26px ${font}`;
-    const w = x.measureText(t).width + 28;
-    x.fillStyle = "rgba(0,0,0,.55)"; x.beginPath();
-    if (x.roundRect) x.roundRect(tx, ty, w, 44, 12); else x.rect(tx, ty, w, 44);
-    x.fill(); x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(t, tx + 14, ty + 23);
+  const rr = (px, py, w, h, rad) => { x.beginPath(); if (x.roundRect) x.roundRect(px, py, w, h, rad); else x.rect(px, py, w, h); };
+  const tag = (t, tx, ty, alignRight) => {
+    x.font = `600 26px ${font}`; x.textBaseline = "middle";
+    const w = x.measureText(t).width + 28, lx = alignRight ? tx - w : tx;
+    x.fillStyle = "rgba(0,0,0,.55)"; rr(lx, ty, w, 44, 12); x.fill();
+    x.fillStyle = "#fff"; x.fillText(t, lx + 14, ty + 23);
   };
-  tag(`动画 · ${sh.cap}`, m + 16, m + 16);
-  tag(`实景 · ${fmtDate(CMP.date || new Date())}`, bx + 16, by + 16);
+  panels.forEach(([img, t], i) => {
+    const px = row ? m + i * (W + m) : m, py = row ? m : m + i * (H + m);
+    if (img === "split") {
+      // anime on the left, photo on the right, cut along a slanted line
+      drawCover(x, anime, px, py, W, H);
+      const a0 = px + W * 0.58, a1 = px + W * 0.42;
+      x.save(); x.beginPath(); x.moveTo(a0, py); x.lineTo(px + W, py); x.lineTo(px + W, py + H); x.lineTo(a1, py + H); x.closePath(); x.clip();
+      drawCover(x, photo, px, py, W, H); x.restore();
+      x.strokeStyle = "#fff"; x.lineWidth = 6; x.beginPath(); x.moveTo(a0, py); x.lineTo(a1, py + H); x.stroke();
+      tag(tA, px + 16, py + 16); tag(tP, px + W - 16, py + H - 60, true);
+    } else {
+      drawCover(x, img, px, py, W, H);
+      tag(t, px + 16, py + 16);
+    }
+  });
   const fy = ch - foot + 6, right = cw - m;
   x.textBaseline = "alphabetic";
   x.font = `700 26px ${font}`;
   const nw = x.measureText(s.no).width + 22;
-  x.fillStyle = r.color; x.beginPath();
-  if (x.roundRect) x.roundRect(m, fy + 12, nw, 40, 10); else x.rect(m, fy + 12, nw, 40);
-  x.fill(); x.fillStyle = "#fff"; x.fillText(s.no, m + 11, fy + 42);
+  x.fillStyle = r.color; rr(m, fy + 12, nw, 40, 10); x.fill();
+  x.fillStyle = "#fff"; x.fillText(s.no, m + 11, fy + 42);
   x.font = `600 22px ${font}`;
-  const brand = `${TITLE} · 圣地巡礼`;
-  const bw = x.measureText(brand).width;
+  const brand = `${TITLE} · 圣地巡礼`, bw = x.measureText(brand).width;
   x.fillStyle = "#c2185b"; x.fillText(brand, right - bw, fy + 40);
   const fit = (t, maxw) => { if (x.measureText(t).width <= maxw) return t; while (t && x.measureText(t + "…").width > maxw) t = t.slice(0, -1); return t + "…"; };
   x.font = `700 32px ${font}`; x.fillStyle = "#1f1a1d";

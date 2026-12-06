@@ -298,3 +298,28 @@ mark { background: var(--accent-soft); color: inherit; border-radius: 3px; }
   .cam-al input { width: 24px; height: 140px; writing-mode: vertical-lr; }
   .cam-tip { display: none; }
 }
+
+/* grading panel */
+.grade { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 10px 14px; }
+.gh { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gh select { font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2); border: 0; border-radius: 10px; padding: 6px 8px; max-width: 52%; }
+.switch { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch i { position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--line); transition: background .2s; flex: none; }
+.switch i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.switch input:checked + i { background: var(--accent); }
+.switch input:checked + i::after { transform: translateX(18px); }
+.gbody { display: none; margin-top: 8px; }
+.grade.on .gbody { display: grid; gap: 2px; }
+.grade:not(.on) .gh select { display: none; }
+.gs { display: grid; grid-template-columns: 40px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); height: 34px; }
+.gs input { width: 100%; accent-color: var(--accent); }
+.gs b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.gbtns .btn { height: 40px; font-size: 14px; box-shadow: none; background: var(--surface-2); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.gbtns .btn.on { background: var(--accent-soft); color: var(--accent); }
+.seg5 { grid-template-columns: repeat(5, 1fr); }
+.seg5 button { font-size: 13px; }
+.gmode { margin-bottom: 6px; }
+.gmode button { height: auto; padding: 6px 4px; line-height: 1.25; }
+.gmode small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); margin-top: 1px; }
