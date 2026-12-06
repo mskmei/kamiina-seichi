@@ -299,27 +299,41 @@ mark { background: var(--accent-soft); color: inherit; border-radius: 3px; }
   .cam-tip { display: none; }
 }
 
-/* grading panel */
-.grade { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 10px 14px; }
+/* preview views + grading panel */
+.views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.views button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border-radius: 12px; font-size: 14px; font-weight: 600;
+  background: var(--surface); box-shadow: var(--shadow); color: var(--muted); }
+.views button svg { width: 16px; height: 16px; }
+.views button.on { background: var(--accent-soft); color: var(--accent); box-shadow: none; }
+.grade { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 10px 14px; display: grid; gap: 4px; }
 .gh { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.gh select { font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2); border: 0; border-radius: 10px; padding: 6px 8px; max-width: 52%; }
 .switch { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; pointer-events: none; }
 .switch i { position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--line); transition: background .2s; flex: none; }
 .switch i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
 .switch input:checked + i { background: var(--accent); }
 .switch input:checked + i::after { transform: translateX(18px); }
-.gbody { display: none; margin-top: 8px; }
-.grade.on .gbody { display: grid; gap: 2px; }
-.grade:not(.on) .gh select { display: none; }
+.switch.sm { font-size: 13px; font-weight: 500; color: var(--muted); gap: 8px; margin: 4px 0; }
+.switch.sm i { width: 36px; height: 22px; }
+.switch.sm i::after { width: 16px; height: 16px; }
+.switch.sm input:checked + i::after { transform: translateX(14px); }
+.switch em { font-style: normal; font-size: 12px; opacity: .8; }
+.grade:not(.on) .gmain, .grade:not(.on) .gmore { display: none; }
 .gs { display: grid; grid-template-columns: 40px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); height: 34px; }
+.gs.gmain { color: var(--text); font-weight: 600; font-size: 14px; }
 .gs input { width: 100%; accent-color: var(--accent); }
 .gs b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.gbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
-.gbtns .btn { height: 40px; font-size: 14px; box-shadow: none; background: var(--surface-2); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
-.gbtns .btn.on { background: var(--accent-soft); color: var(--accent); }
+.gmore { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 6px; }
+.gmore summary { font-size: 13px; color: var(--accent); font-weight: 600; cursor: pointer; padding: 4px 0; list-style: none; }
+.gmore summary::-webkit-details-marker { display: none; }
+.gmore summary::after { content: " ▾"; }
+.gmore[open] summary::after { content: " ▴"; }
+.gmore[open] { display: grid; gap: 2px; }
+.grow { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin: 4px 0 6px; }
+.grow select { font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2); border: 0; border-radius: 10px; padding: 7px 8px; min-width: 0; }
+.gdef { height: 38px; font-size: 14px; box-shadow: none; background: var(--surface-2); margin-top: 6px; }
 .seg5 { grid-template-columns: repeat(5, 1fr); }
 .seg5 button { font-size: 13px; }
-.gmode { margin-bottom: 6px; }
+.gmode { margin: 2px 0; }
 .gmode button { height: auto; padding: 6px 4px; line-height: 1.25; }
 .gmode small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); margin-top: 1px; }

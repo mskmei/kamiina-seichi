@@ -12,6 +12,7 @@ const ICON = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  split: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 3v18"/></svg>',
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>',
   nav: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>',
 };
@@ -97,7 +98,7 @@ function renderHome() {
       </details>
       <details><summary>使用说明</summary>
         <p>地点页最上方的「在 Google 地图中打开」用于导航（需要联网）。</p>
-        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐，再用「动画调色」把照片调成动画的色调（可选任意一张截图做参考，强度、影调、柔光、饱和、亮度、对比、色温都能调）；最后生成上下 / 左右 / 斜切 / 三联 / 单张对比图，分享或存到相册。这些都能离线用。对比页下方还有两个在线工具作备用。</p>
+        <p>点<b>截图</b>进入对比页：可以实时取景（动画画面半透明叠在取景框上，方便对准角度），也可以拍照或从相册选图；拖动、双指缩放对齐，再用「动画调色」把照片调成动画的色调（默认只需调强度；「细节调整」里可换参考截图、天空单独调色、影调、柔光、鲜艳、亮度、对比、色温），「调色前后」划片看效果，「拼接动画」看左动画右实景的自然拼接；最后生成上下 / 左右 / 拼接 / 三联 / 单张对比图，分享或存到相册。这些都能离线用。对比页下方还有两个在线工具作备用。</p>
         <p>截图右上角按钮可全屏放大，双指缩放、左右滑动切换。</p>
         <p>右侧圆圈 / 地点页的「打卡」按钮可以记录去过的地方，只保存在本机。</p>
         <p>地点按步行路线编号，与 Google My Map 和 PDF 攻略一致。</p>
@@ -194,8 +195,9 @@ function renderSpot(no) {
 
 /* ---------------- compare: anime frame vs. a real photo, fully offline ---------------- */
 const TITLE = document.title.replace(/\s*巡礼手册\s*$/, "");
-const CMP = { no: null, k: 0, refK: null, photo: null, date: null, s: 1, ox: 0, oy: 0, alpha: 0.35,
-  layout: store.get("cmpLayout", "v"), g: Object.assign({ on: true }, Grade.DEFAULTS, store.get("grade", {})) };
+const CMP = { no: null, k: 0, refK: null, photo: null, date: null, s: 1, ox: 0, oy: 0, alpha: 0,
+  view: "", div: 0.5, seam: 0.5, // preview: "" | "ba" (before/after slider) | "seam" (anime left, photo right)
+  layout: store.get("cmpLayout", "v").replace("d", "s"), g: Object.assign({ on: true }, Grade.DEFAULTS, store.get("grade2", {})) };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const fmtDate = (d) => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
@@ -267,7 +269,7 @@ function ensureRef(src, then) {
     if (REF.src !== src) return;
     const c = document.createElement("canvas"); c.width = 480; c.height = 270;
     drawCover(c.getContext("2d"), img, 0, 0, 480, 270);
-    REF.stats = Grade.stats(c); REF.wait = null; then();
+    REF.stats = Grade.analyze(c); REF.wait = null; then();
   }).catch(() => { REF.wait = null; });
 }
 function cropPhoto(w, h) {
@@ -285,11 +287,23 @@ function photoView(w, h, cache, raw) {
   return Grade.render(cache.plan, CMP.g, cache.out);
 }
 
-const GSLIDERS = [ // key, label, min, max, scale (slider units -> param), unit formatter
+const GSLIDERS = [ // key, label, min, max, scale (slider units -> param); strength is shown outside the details
   ["strength", "强度", 0, 100, 100], ["tone", "影调", 0, 100, 100], ["bloom", "柔光", 0, 100, 100],
-  ["sat", "饱和", -50, 50, 100], ["bright", "亮度", -25, 25, 1], ["contrast", "对比", -30, 30, 100], ["temp", "色温", -20, 20, 1],
+  ["sat", "鲜艳", -50, 50, 100], ["bright", "亮度", -25, 25, 1], ["contrast", "对比", -30, 30, 100], ["temp", "色温", -20, 20, 1],
 ];
-const LAYOUTS = [["v", "上下"], ["h", "左右"], ["d", "斜切"], ["t", "三联"], ["p", "单张"]];
+const LAYOUTS = [["v", "上下"], ["h", "左右"], ["s", "拼接"], ["t", "三联"], ["p", "单张"]];
+
+// anime on the left, photo on the right, blended across a soft vertical seam at pos (0..1)
+function drawSeam(ctx, anime, photo, x, y, w, h, pos) {
+  drawCover(ctx, photo, x, y, w, h);
+  const L = document.createElement("canvas"); L.width = Math.round(w); L.height = Math.round(h);
+  const lx = L.getContext("2d"), f = 0.1 * L.width, sx = pos * L.width;
+  drawCover(lx, anime, 0, 0, L.width, L.height);
+  const gr = lx.createLinearGradient(sx - f / 2, 0, sx + f / 2, 0);
+  gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  lx.globalCompositeOperation = "destination-in"; lx.fillStyle = gr; lx.fillRect(0, 0, L.width, L.height);
+  ctx.drawImage(L, x, y, w, h);
+}
 
 function renderCompare(no, k) {
   const s = D.spots[no];
@@ -301,6 +315,7 @@ function renderCompare(no, k) {
   const refK = () => clamp(CMP.refK || k, 1, s.shots.length);
   const L = onlineLinks(s, sh), g = CMP.g;
   const gval = (key, sc) => Math.round(g[key] * sc);
+  const gslider = ([key, label, mn, mx, sc], cls = "") => `<label class="gs ${cls}"><span>${label}</span><input type="range" data-g="${key}" min="${mn}" max="${mx}" value="${gval(key, sc)}"><b>${gval(key, sc)}</b></label>`;
   app.innerHTML = `<div class="page">
     <div class="topbar"><a class="icon-btn" href="#/s/${s.no}" aria-label="返回">${ICON.back}</a>
       <div class="t">对比 · ${s.no} ${esc(s.name)}</div><a class="icon-btn" href="#/" aria-label="首页">${ICON.home}</a></div>
@@ -313,18 +328,19 @@ function renderCompare(no, k) {
         <span class="tag" id="ptag" hidden>实景</span></div>
     </div>
     <div class="adj" id="adj" hidden>
+      <div class="views" id="views"><button data-v="ba">${ICON.split}调色前后</button><button data-v="seam">${ICON.split}拼接动画</button></div>
       <label class="field"><span>叠加动画</span><input type="range" id="al" min="0" max="100" value="${Math.round(CMP.alpha * 100)}"><b id="alv">${Math.round(CMP.alpha * 100)}%</b></label>
       <div class="sub2">拖动 / 双指缩放实景照片，和动画对齐（叠加只用于对齐，不会出现在对比图里）<button id="reset">复位</button></div>
       <div class="grade ${g.on ? "on" : ""}" id="grade">
-        <div class="gh">
-          <label class="switch"><input type="checkbox" id="gon" ${g.on ? "checked" : ""}><i></i><span>动画调色</span></label>
-          <select id="gref" aria-label="调色参考">${s.shots.map((x, i) => `<option value="${i + 1}" ${i + 1 === refK() ? "selected" : ""}>参考 第${i + 1}张${i + 1 === k ? "（本张）" : ""}</option>`).join("")}</select>
-        </div>
-        <div class="gbody">
+        <div class="gh"><label class="switch"><input type="checkbox" id="gon" ${g.on ? "checked" : ""}><i></i><span>动画调色</span></label></div>
+        ${gslider(GSLIDERS[0], "gmain")}
+        <details class="gmore" id="gmore" ${store.get("gmore", false) ? "open" : ""}><summary>细节调整</summary>
+          <div class="grow"><span>参考截图</span><select id="gref" aria-label="调色参考">${s.shots.map((x, i) => `<option value="${i + 1}" ${i + 1 === refK() ? "selected" : ""}>第 ${i + 1} 张${i + 1 === k ? "（本张）" : ""} · ${esc(x.cap)}</option>`).join("")}</select></div>
           <div class="seg gmode" id="gmode"><button data-m="0">自然<small>保留原有色相，适合大多数照片</small></button><button data-m="1">精准<small>同角度同季节时更像动画</small></button></div>
-          ${GSLIDERS.map(([key, label, mn, mx, sc]) => `<label class="gs"><span>${label}</span><input type="range" data-g="${key}" min="${mn}" max="${mx}" value="${gval(key, sc)}"><b>${gval(key, sc)}</b></label>`).join("")}
-          <div class="gbtns"><button class="btn" id="hold">按住看原片</button><button class="btn" id="gdef">恢复默认</button></div>
-        </div>
+          <label class="switch sm"><input type="checkbox" id="gsky" ${g.sky !== false ? "checked" : ""}><i></i><span>天空单独调色 <em id="gskyst"></em></span></label>
+          ${GSLIDERS.slice(1).map((x) => gslider(x)).join("")}
+          <button class="btn gdef" id="gdef">恢复默认</button>
+        </details>
       </div>
       <div class="seg seg5" id="seg">${LAYOUTS.map(([v, t]) => `<button data-l="${v}">${t}</button>`).join("")}</div>
       <button class="btn primary" id="make">${ICON.image}生成对比图</button>
@@ -354,7 +370,7 @@ function renderCompare(no, k) {
   }));
 
   const pc = $("#pc"), pbox = $("#pbox"), PV = {};
-  let anime = null, dragging = false, orig = false;
+  let anime = null, dragging = false;
   loadImg(sh.src).then((i) => { anime = i; paint(); }).catch(() => {});
   ensureRef(s.shots[refK() - 1].src, () => repaint());
   function paint() {
@@ -369,10 +385,38 @@ function renderCompare(no, k) {
     const ctx = pc.getContext("2d");
     ctx.clearRect(0, 0, pc.width, pc.height);
     if (!has) return;
-    $("#ptag").textContent = orig ? "实景 · 原片" : CMP.g.on ? "实景 · 调色" : "实景";
-    // while dragging show the plain crop (re-grading every move is too slow on phones)
-    ctx.drawImage(photoView(pc.width, pc.height, PV, dragging || orig), 0, 0);
-    if (anime && CMP.alpha > 0) { ctx.globalAlpha = CMP.alpha; drawCover(ctx, anime, 0, 0, pc.width, pc.height); ctx.globalAlpha = 1; }
+    const graded = CMP.g.on && !!REF.stats, W = pc.width, H = pc.height;
+    if (CMP.view === "ba" && !graded) CMP.view = "";
+    app.querySelectorAll("#views [data-v]").forEach((b) => b.classList.toggle("on", b.dataset.v === CMP.view));
+    $("#ptag").hidden = !!CMP.view;
+    $("#ptag").textContent = graded ? "实景 · 调色" : "实景";
+    // while dragging the photo show the plain crop (re-grading every move is too slow on phones)
+    const view = photoView(W, H, PV, dragging);
+    if (CMP.view === "seam" && anime) drawSeam(ctx, anime, view, 0, 0, W, H, CMP.seam);
+    else ctx.drawImage(view, 0, 0);
+    if (CMP.view === "ba") {
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, CMP.div * W, H); ctx.clip(); ctx.drawImage(PV.crop, 0, 0); ctx.restore();
+    }
+    if (anime && CMP.alpha > 0) { ctx.globalAlpha = CMP.alpha; drawCover(ctx, anime, 0, 0, W, H); ctx.globalAlpha = 1; }
+    if (CMP.view) handle(ctx, W, H, CMP.view === "ba" ? CMP.div : CMP.seam, CMP.view === "ba" ? ["原片", "调色后"] : ["动画", "实景"]);
+    const sk = $("#gskyst");
+    if (sk) sk.textContent = !graded ? "" : !REF.stats.sky ? "· 参考截图里没找到天空" : PV.plan && !Grade.hasSky(PV.plan) ? "· 照片里没找到天空" : PV.plan ? "· 已识别" : "";
+  }
+  function handle(ctx, W, H, pos, [l, r]) {
+    const x = Math.round(pos * W), u = W / pc.clientWidth;
+    ctx.save();
+    ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.fillRect(x - u, 0, 2 * u, H);
+    ctx.beginPath(); ctx.arc(x, H / 2, 15 * u, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#333"; ctx.font = `700 ${16 * u}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("‹ ›", x, H / 2 + u);
+    ctx.font = `600 ${12 * u}px ${getComputedStyle(document.body).fontFamily}`; ctx.textBaseline = "top";
+    const lab = (t, tx, al) => {
+      const w = ctx.measureText(t).width + 14 * u, lx = al === "left" ? tx : tx - w;
+      ctx.fillStyle = "rgba(0,0,0,.5)"; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(lx, 8 * u, w, 22 * u, 7 * u); else ctx.rect(lx, 8 * u, w, 22 * u); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(t, lx + 7 * u, 12.5 * u);
+    };
+    lab(l, 8 * u, "left"); lab(r, W - 8 * u, "right");
+    ctx.restore();
   }
   let raf = 0;
   const repaint = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); };
@@ -385,11 +429,20 @@ function renderCompare(no, k) {
     const cx = v.reduce((a, p) => a + p.x, 0) / v.length, cy = v.reduce((a, p) => a + p.y, 0) / v.length;
     return { b, s: CMP.s, ox: CMP.ox, oy: CMP.oy, cx, cy, d: v.length > 1 ? Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y) : 0 };
   };
+  let divDrag = null; // pointer id dragging the before/after or seam divider
+  const divKey = () => (CMP.view === "ba" ? "div" : "seam");
   pc.addEventListener("pointerdown", (e) => {
     if (!CMP.photo) return;
-    pc.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); st = snap();
+    pc.setPointerCapture(e.pointerId);
+    const b = pc.getBoundingClientRect();
+    if (CMP.view && !pts.size && Math.abs(e.clientX - (b.left + CMP[divKey()] * b.width)) < 30) { divDrag = e.pointerId; return; }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); st = snap();
   });
   pc.addEventListener("pointermove", (e) => {
+    if (e.pointerId === divDrag) {
+      const b = pc.getBoundingClientRect();
+      CMP[divKey()] = clamp((e.clientX - b.left) / b.width, 0.04, 0.96); repaint(); return;
+    }
     if (!pts.has(e.pointerId) || !st) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const n = snap(), { b } = st;
@@ -402,7 +455,7 @@ function renderCompare(no, k) {
     CMP.s = ns; CMP.ox = px - (px0 - st.ox) * ns / st.s; CMP.oy = py - (py0 - st.oy) * ns / st.s;
     clampView(); repaint();
   });
-  const up = (e) => { pts.delete(e.pointerId); st = pts.size ? snap() : null; if (!pts.size && dragging) { dragging = false; repaint(); } };
+  const up = (e) => { if (e.pointerId === divDrag) { divDrag = null; return; } pts.delete(e.pointerId); st = pts.size ? snap() : null; if (!pts.size && dragging) { dragging = false; repaint(); } };
   pc.addEventListener("pointerup", up); pc.addEventListener("pointercancel", up);
 
   $("#al").addEventListener("input", (e) => { CMP.alpha = e.target.value / 100; $("#alv").textContent = e.target.value + "%"; repaint(); });
@@ -410,7 +463,14 @@ function renderCompare(no, k) {
   app.querySelectorAll("#seg [data-l]").forEach((b) => b.addEventListener("click", () => { CMP.layout = b.dataset.l; store.set("cmpLayout", CMP.layout); paint(); }));
 
   // grading controls
-  const saveG = () => store.set("grade", CMP.g);
+  const saveG = () => store.set("grade2", CMP.g);
+  app.querySelectorAll("#views [data-v]").forEach((b) => b.addEventListener("click", () => {
+    const v = b.dataset.v;
+    if (v === "ba" && !CMP.g.on) { toast("先打开「动画调色」"); return; }
+    CMP.view = CMP.view === v ? "" : v; repaint();
+  }));
+  $("#gmore").addEventListener("toggle", (e) => store.set("gmore", e.target.open));
+  $("#gsky").addEventListener("change", (e) => { g.sky = e.target.checked; saveG(); repaint(); });
   $("#gon").addEventListener("change", (e) => { g.on = e.target.checked; $("#grade").classList.toggle("on", g.on); saveG(); repaint(); });
   $("#gref").addEventListener("change", (e) => { CMP.refK = +e.target.value; ensureRef(s.shots[refK() - 1].src, repaint); });
   app.querySelectorAll("[data-g]").forEach((inp) => {
@@ -422,17 +482,13 @@ function renderCompare(no, k) {
   modeUI();
   app.querySelectorAll("#gmode [data-m]").forEach((b) => b.addEventListener("click", () => { g.mode = +b.dataset.m; saveG(); modeUI(); repaint(); }));
   $("#gdef").addEventListener("click", () => {
-    Object.assign(g, Grade.DEFAULTS); saveG(); modeUI();
+    Object.assign(g, Grade.DEFAULTS); saveG(); modeUI(); $("#gsky").checked = true;
     app.querySelectorAll("[data-g]").forEach((inp) => {
       const sc = GSLIDERS.find((x) => x[0] === inp.dataset.g)[4];
       inp.value = Math.round(g[inp.dataset.g] * sc); inp.nextElementSibling.textContent = inp.value;
     });
     repaint();
   });
-  const hold = $("#hold"), setOrig = (v) => { orig = v; hold.classList.toggle("on", v); repaint(); };
-  hold.addEventListener("pointerdown", (e) => { e.preventDefault(); setOrig(true); });
-  ["pointerup", "pointerleave", "pointercancel"].forEach((t) => hold.addEventListener(t, () => setOrig(false)));
-  hold.addEventListener("contextmenu", (e) => e.preventDefault());
 
   app.querySelectorAll('.cta input[type="file"]').forEach((inp) => inp.addEventListener("change", async () => {
     const f = inp.files && inp.files[0]; inp.value = "";
@@ -448,7 +504,7 @@ function renderCompare(no, k) {
   cleanup = () => { window.removeEventListener("resize", repaint); if (modalOpen) modalOpen.drop(); };
 }
 
-// the shareable image: panels in a column / row (or a diagonal split), then a caption strip
+// the shareable image: panels in a column / row (or one seamed panel), then a caption strip
 function composite(s, sh, anime) {
   const W = 1280, H = 720, m = 22, foot = 104, r = region(s.region), graded = CMP.g.on && !!REF.stats;
   const photo = photoView(W, H, {}, false), raw = graded ? cropPhoto(W, H) : photo;
@@ -459,7 +515,7 @@ function composite(s, sh, anime) {
     case "h": panels = [[anime, tA], [photo, tP]]; row = true; break;
     case "t": panels = graded ? [[anime, tA], [raw, `实景原片 · ${date}`], [photo, "调色后"]] : [[anime, tA], [photo, tP]]; break;
     case "p": panels = [[photo, tP]]; break;
-    case "d": panels = [["split", ""]]; break;
+    case "s": panels = [["seam", ""]]; break;
     default: panels = [[anime, tA], [photo, tP]];
   }
   const n = panels.length;
@@ -477,14 +533,9 @@ function composite(s, sh, anime) {
   };
   panels.forEach(([img, t], i) => {
     const px = row ? m + i * (W + m) : m, py = row ? m : m + i * (H + m);
-    if (img === "split") {
-      // anime on the left, photo on the right, cut along a slanted line
-      drawCover(x, anime, px, py, W, H);
-      const a0 = px + W * 0.58, a1 = px + W * 0.42;
-      x.save(); x.beginPath(); x.moveTo(a0, py); x.lineTo(px + W, py); x.lineTo(px + W, py + H); x.lineTo(a1, py + H); x.closePath(); x.clip();
-      drawCover(x, photo, px, py, W, H); x.restore();
-      x.strokeStyle = "#fff"; x.lineWidth = 6; x.beginPath(); x.moveTo(a0, py); x.lineTo(a1, py + H); x.stroke();
-      tag(tA, px + 16, py + 16); tag(tP, px + W - 16, py + H - 60, true);
+    if (img === "seam") {
+      drawSeam(x, anime, photo, px, py, W, H, CMP.seam);
+      tag(tA, px + 16, py + 16); tag(tP, px + W - 16, py + 16, true);
     } else {
       drawCover(x, img, px, py, W, H);
       tag(t, px + 16, py + 16);
