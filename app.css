@@ -337,3 +337,14 @@ mark { background: var(--accent-soft); color: inherit; border-radius: 3px; }
 .gmode { margin: 2px 0; }
 .gmode button { height: auto; padding: 6px 4px; line-height: 1.25; }
 .gmode small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); margin-top: 1px; }
+
+/* per-frame photos */
+.pdel { position: absolute; right: 8px; top: 8px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 16px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); z-index: 2; }
+.pdel:active { transform: scale(.92); }
+.pempty { pointer-events: none; }
+.pempty .reuse { pointer-events: auto; margin-top: 6px; padding: 7px 14px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.strip a.has::after { content: ""; position: absolute; right: 5px; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px #fff; }
+.shot .pin.done { background: color-mix(in srgb, var(--ok) 85%, #000); }
+.toast:not([hidden]) { display: flex; align-items: center; gap: 14px; }
+.toast .t-act { color: #ff9cc0; font-weight: 700; font-size: 14px; padding: 2px 0; flex: none; }

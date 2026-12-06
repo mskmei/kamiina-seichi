@@ -28,9 +28,16 @@ const saveVisited = () => store.set("visited", [...visited]);
 let D = null; // data.json
 const app = $("#app");
 
-function toast(msg, ms = 1800) {
+function toast(msg, ms = 1800, action) {
   const t = $("#toast");
-  t.textContent = msg; t.hidden = false;
+  t.textContent = msg;
+  if (action) {
+    const b = document.createElement("button");
+    b.className = "t-act"; b.textContent = action.label;
+    b.addEventListener("click", () => { t.hidden = true; action.run(); });
+    t.appendChild(b);
+  }
+  t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 
@@ -171,7 +178,7 @@ function renderSpot(no) {
       const [ep, ...rest] = sh.cap.split(" · ");
       return `<figure class="shot">
         <a class="im" href="#/c/${s.no}/${k + 1}"><img src="${sh.src}" alt="${esc(sh.cap)}" loading="${k < 2 ? "eager" : "lazy"}" decoding="async">
-          <span class="pin">${ICON.camera}对比</span>
+          <span class="pin ${PHOTO_KEYS.has(slotKey(s.no, k + 1)) ? "done" : ""}">${PHOTO_KEYS.has(slotKey(s.no, k + 1)) ? ICON.check + "已拍 · 对比" : ICON.camera + "对比"}</span>
           <button class="zoom" data-z="${k}" aria-label="放大">${ICON.zoom}</button></a>
         <figcaption><span class="k">${k + 1}/${s.shots.length}</span>${esc(ep)}${rest.length ? " · " + esc(rest.join(" · ")) : ""}</figcaption>
       </figure>`;
@@ -217,16 +224,99 @@ function clampView() {
   const ex = (iw * k - 1) / 2, ey = (ih * k / bh - 1) / 2;
   CMP.ox = clamp(CMP.ox, -ex, ex); CMP.oy = clamp(CMP.oy, -ey, ey);
 }
+/* ---- per-frame photos ("<spot>/<k>"): decoded slots in memory + IndexedDB, so they survive reloads.
+   Photos taken in the page's viewfinder or via "拍照" are NOT in the phone's album, so losing them hurts. ---- */
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((ok, no) => {
+    try {
+      const r = indexedDB.open("seichi", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("photos");
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    } catch (e) { no(e); }
+  }));
+  const run = (mode, fn) => open().then((db) => new Promise((ok, no) => {
+    const tx = db.transaction("photos", mode), req = fn(tx.objectStore("photos"));
+    tx.oncomplete = () => ok(req && req.result); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error);
+  }));
+  return {
+    put: (k, v) => run("readwrite", (s) => s.put(v, k)).then(() => true, () => false),
+    del: (k) => run("readwrite", (s) => s.delete(k)).catch(() => {}),
+    get: (k) => run("readonly", (s) => s.get(k)).catch(() => null),
+    keys: () => run("readonly", (s) => s.getAllKeys()).catch(() => []),
+  };
+})();
+const SLOTS = new Map();     // key -> { img, url, blob, date, s, ox, oy, saved }
+let PHOTO_KEYS = new Set();  // every frame that has a photo (IndexedDB + this session)
+const slotKey = (no, k) => `${no}/${k}`;
+const record = (sl) => ({ blob: sl.blob, date: +sl.date, s: sl.s, ox: sl.ox, oy: sl.oy });
+
+function useSlot(key) { // make `key` the working photo (CMP.photo / s / ox / oy / date)
+  saveView(false);
+  CMP.key = key;
+  const sl = SLOTS.get(key) || null;
+  CMP.photo = sl; CMP.date = sl ? sl.date : null;
+  CMP.s = sl ? sl.s : 1; CMP.ox = sl ? sl.ox : 0; CMP.oy = sl ? sl.oy : 0;
+}
+let saveT = 0;
+function saveView(persist = true) {
+  const sl = CMP.photo;
+  if (!sl || SLOTS.get(CMP.key) !== sl) return;
+  sl.s = CMP.s; sl.ox = CMP.ox; sl.oy = CMP.oy;
+  if (persist) { clearTimeout(saveT); const k = CMP.key; saveT = setTimeout(() => idb.put(k, record(sl)), 400); }
+}
+function evict() { // keep at most 5 decoded photos; the rest reload from IndexedDB on demand
+  for (const [k, sl] of SLOTS) {
+    if (SLOTS.size <= 5) break;
+    if (k !== CMP.key && sl.saved) { URL.revokeObjectURL(sl.url); SLOTS.delete(k); }
+  }
+}
+async function loadSlot(key) {
+  if (SLOTS.has(key)) return SLOTS.get(key);
+  if (!PHOTO_KEYS.has(key)) return null;
+  const rec = await idb.get(key);
+  if (!rec || !rec.blob || SLOTS.has(key)) return SLOTS.get(key) || null;
+  const url = URL.createObjectURL(rec.blob);
+  try {
+    const img = await loadImg(url);
+    const sl = { img, url, blob: rec.blob, date: new Date(rec.date || Date.now()), s: rec.s || 1, ox: rec.ox || 0, oy: rec.oy || 0, saved: true };
+    SLOTS.set(key, sl); evict(); return sl;
+  } catch (e) { URL.revokeObjectURL(url); return null; }
+}
+// decode, shrink to <= 2048px (the comparison panels are 1280 wide; full 12MP photos would exhaust phone memory)
 async function setPhoto(blob, date) {
-  const url = URL.createObjectURL(blob);
-  let img;
+  let url = URL.createObjectURL(blob), img;
   try { img = await loadImg(url); } catch (e) {
     URL.revokeObjectURL(url);
     toast("读不了这张图片（HEIC 等格式请先转成 JPG，或直接用「拍照」）", 3500); return false;
   }
-  if (CMP.photo) URL.revokeObjectURL(CMP.photo.url);
-  CMP.photo = { img, url }; CMP.date = date || new Date(); CMP.s = 1; CMP.ox = 0; CMP.oy = 0;
+  const iw = img.naturalWidth, ih = img.naturalHeight, sc = Math.min(1, 2048 / Math.max(iw, ih));
+  if (sc < 1 || blob.type !== "image/jpeg") {
+    const c = document.createElement("canvas"); c.width = Math.round(iw * sc); c.height = Math.round(ih * sc);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const small = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.9));
+    if (small) {
+      const u2 = URL.createObjectURL(small);
+      try { img = await loadImg(u2); URL.revokeObjectURL(url); url = u2; blob = small; } catch (e) { URL.revokeObjectURL(u2); }
+    }
+  }
+  const key = CMP.key, old = SLOTS.get(key);
+  if (old) URL.revokeObjectURL(old.url);
+  const sl = { img, url, blob, date: date || new Date(), s: 1, ox: 0, oy: 0, saved: false };
+  SLOTS.set(key, sl); PHOTO_KEYS.add(key); CMP.lastKey = key;
+  CMP.photo = null; useSlot(key);
+  sl.saved = await idb.put(key, record(sl));
+  evict();
   return true;
+}
+function removePhoto() {
+  const key = CMP.key, sl = SLOTS.get(key);
+  SLOTS.delete(key); PHOTO_KEYS.delete(key); idb.del(key);
+  CMP.photo = null; useSlot(key);
+  return sl && (() => { // undo
+    SLOTS.set(key, sl); PHOTO_KEYS.add(key); idb.put(key, record(sl)).then((ok) => { sl.saved = ok; });
+    if (CMP.key === key) { CMP.photo = null; useSlot(key); }
+  });
 }
 
 // a full-screen layer that the phone's back button / gesture closes
@@ -310,8 +400,10 @@ function renderCompare(no, k) {
   if (!s || !s.shots.length) return go("#/");
   k = clamp(parseInt(k, 10) || 1, 1, s.shots.length);
   const sh = s.shots[k - 1];
-  if (CMP.no !== no) { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; CMP.refK = null; }
+  if (CMP.no !== no) CMP.refK = null;
   CMP.no = no; CMP.k = k;
+  const key = slotKey(no, k);
+  useSlot(key);
   const refK = () => clamp(CMP.refK || k, 1, s.shots.length);
   const L = onlineLinks(s, sh), g = CMP.g;
   const gval = (key, sc) => Math.round(g[key] * sc);
@@ -320,12 +412,13 @@ function renderCompare(no, k) {
     <div class="topbar"><a class="icon-btn" href="#/s/${s.no}" aria-label="返回">${ICON.back}</a>
       <div class="t">对比 · ${s.no} ${esc(s.name)}</div><a class="icon-btn" href="#/" aria-label="首页">${ICON.home}</a></div>
     ${s.shots.length > 1 ? `<div class="strip">${s.shots.map((x, i) =>
-      `<a href="#/c/${s.no}/${i + 1}" class="${i + 1 === k ? "on" : ""}" data-rep><img src="${x.src}" alt="" decoding="async"><span>${i + 1}</span></a>`).join("")}</div>` : ""}
+      `<a href="#/c/${s.no}/${i + 1}" class="${i + 1 === k ? "on" : ""} ${PHOTO_KEYS.has(slotKey(s.no, i + 1)) ? "has" : ""}" data-rep data-k="${i + 1}"><img src="${x.src}" alt="" decoding="async"><span>${i + 1}</span></a>`).join("")}</div>` : ""}
     <div class="cmp">
       <div class="cbox"><img src="${sh.src}" alt="${esc(sh.cap)}"><span class="tag">动画 · ${esc(sh.cap)}</span></div>
       <div class="cbox photo" id="pbox"><canvas id="pc"></canvas>
-        <div class="pempty" id="pempty">${ICON.camera}<div>到现场后拍一张同角度的照片</div></div>
-        <span class="tag" id="ptag" hidden>实景</span></div>
+        <div class="pempty" id="pempty">${ICON.camera}<div>到现场后拍一张同角度的照片</div><button class="reuse" id="reuse" hidden></button></div>
+        <span class="tag" id="ptag" hidden>实景</span>
+        <button class="pdel" id="pdel" aria-label="移除这张实景照片" hidden>✕</button></div>
     </div>
     <div class="adj" id="adj" hidden>
       <div class="views" id="views"><button data-v="ba">${ICON.split}调色前后</button><button data-v="seam">${ICON.split}拼接动画</button></div>
@@ -370,12 +463,19 @@ function renderCompare(no, k) {
   }));
 
   const pc = $("#pc"), pbox = $("#pbox"), PV = {};
-  let anime = null, dragging = false;
+  let anime = null, dragging = false, reuseKey = null;
+  if (!CMP.photo && PHOTO_KEYS.has(key)) loadSlot(key).then((sl) => { if (sl && CMP.key === key) { CMP.photo = null; useSlot(key); paint(); } });
   loadImg(sh.src).then((i) => { anime = i; paint(); }).catch(() => {});
   ensureRef(s.shots[refK() - 1].src, () => repaint());
   function paint() {
     const has = !!CMP.photo;
-    $("#pempty").hidden = has; $("#ptag").hidden = !has; $("#adj").hidden = !has;
+    $("#pempty").hidden = has; $("#ptag").hidden = !has; $("#adj").hidden = !has; $("#pdel").hidden = !has;
+    // another frame of this spot already has a photo -> offer to reuse it here
+    const others = s.shots.map((_, i) => slotKey(s.no, i + 1)).filter((x) => x !== key && PHOTO_KEYS.has(x));
+    reuseKey = others.includes(CMP.lastKey) ? CMP.lastKey : others[0] || null;
+    $("#reuse").hidden = has || !reuseKey;
+    if (reuseKey) $("#reuse").textContent = `沿用第 ${reuseKey.split("/").pop()} 张的照片`;
+    app.querySelectorAll(".strip [data-k]").forEach((a) => a.classList.toggle("has", PHOTO_KEYS.has(slotKey(s.no, +a.dataset.k))));
     pbox.classList.toggle("has", has);
     $("#live").innerHTML = ICON.camera + (has ? "重新取景" : "实时取景，对准动画画面拍");
     $("#live").classList.toggle("primary", !has);
@@ -455,11 +555,19 @@ function renderCompare(no, k) {
     CMP.s = ns; CMP.ox = px - (px0 - st.ox) * ns / st.s; CMP.oy = py - (py0 - st.oy) * ns / st.s;
     clampView(); repaint();
   });
-  const up = (e) => { if (e.pointerId === divDrag) { divDrag = null; return; } pts.delete(e.pointerId); st = pts.size ? snap() : null; if (!pts.size && dragging) { dragging = false; repaint(); } };
+  const up = (e) => { if (e.pointerId === divDrag) { divDrag = null; return; } pts.delete(e.pointerId); st = pts.size ? snap() : null; if (!pts.size && dragging) { dragging = false; saveView(); repaint(); } };
   pc.addEventListener("pointerup", up); pc.addEventListener("pointercancel", up);
 
   $("#al").addEventListener("input", (e) => { CMP.alpha = e.target.value / 100; $("#alv").textContent = e.target.value + "%"; repaint(); });
-  $("#reset").addEventListener("click", () => { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; repaint(); });
+  $("#reset").addEventListener("click", () => { CMP.s = 1; CMP.ox = 0; CMP.oy = 0; saveView(); repaint(); });
+  $("#pdel").addEventListener("click", () => {
+    const undo = removePhoto(); CMP.view = ""; paint();
+    toast("已移除这张实景照片", 5000, undo && { label: "撤销", run: () => { undo(); paint(); } });
+  });
+  $("#reuse").addEventListener("click", async () => {
+    const sl = reuseKey && await loadSlot(reuseKey);
+    if (sl && CMP.key === key && await setPhoto(sl.blob, sl.date)) paint();
+  });
   app.querySelectorAll("#seg [data-l]").forEach((b) => b.addEventListener("click", () => { CMP.layout = b.dataset.l; store.set("cmpLayout", CMP.layout); paint(); }));
 
   // grading controls
@@ -494,14 +602,14 @@ function renderCompare(no, k) {
     const f = inp.files && inp.files[0]; inp.value = "";
     if (f && await setPhoto(f, new Date(f.lastModified || Date.now()))) { paint(); pbox.scrollIntoView({ block: "center", behavior: "smooth" }); }
   }));
-  $("#live").addEventListener("click", () => openCamera(sh, async (blob) => { if (await setPhoto(blob, new Date())) paint(); }));
+  $("#live").addEventListener("click", () => openCamera(sh, async (blob) => { if (CMP.key === key && await setPhoto(blob, new Date())) paint(); }));
   $("#make").addEventListener("click", () => {
     if (!anime || !CMP.photo) return;
     if (CMP.g.on && !REF.stats) { toast("调色参考还在加载，请稍等"); return; }
     showResult(composite(s, sh, anime), `${TITLE}_${s.no}-${k}.jpg`);
   });
   paint();
-  cleanup = () => { window.removeEventListener("resize", repaint); if (modalOpen) modalOpen.drop(); };
+  cleanup = () => { saveView(); window.removeEventListener("resize", repaint); if (modalOpen) modalOpen.drop(); };
 }
 
 // the shareable image: panels in a column / row (or one seamed panel), then a caption strip
@@ -770,6 +878,10 @@ function offlineStatus() {
     app.innerHTML = '<div class="boot">数据加载失败，请联网后重试</div>';
     return;
   }
+  try {
+    const ks = await Promise.race([idb.keys(), new Promise((r) => setTimeout(() => r([]), 500))]);
+    PHOTO_KEYS = new Set((ks || []).map(String));
+  } catch (e) { /* no IndexedDB: photos live for this session only */ }
   route();
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     try {
